@@ -73,8 +73,8 @@ async function fetchVerified(file: string, expected: string): Promise<[url: stri
     }
     const bytes = await response.arrayBuffer();
     if ((await sha256(bytes)) === expected) {
-      const { status, statusText, headers } = response;
-      return [url, new Response(bytes, { status, statusText, headers })];
+      const { status, statusText } = response;
+      return [url, new Response(bytes, { status, statusText, headers: decodedHeaders(response.headers) })];
     }
   }
   throw new Error(`${file}: the server did not send build ${BUILD}'s bytes`);
@@ -147,12 +147,23 @@ async function respond(event: FetchEvent, request: Request): Promise<Response> {
   return isolated(cached ?? (await fetch(request)));
 }
 
-/** `response` with the isolation headers added (its own kept). */
+/**
+ * `headers` for a Response rebuilt from the decoded bytes of one: the server's
+ * Content-Encoding (Pages gzips) and its compressed Content-Length no longer apply.
+ */
+function decodedHeaders(headers: Headers): Headers {
+  const decoded = new Headers(headers);
+  decoded.delete("content-encoding");
+  decoded.delete("content-length");
+  return decoded;
+}
+
+/** `response` with the isolation headers added (its own kept, but for the encoding: see decodedHeaders). */
 function isolated(response: Response): Response {
   if (response.status === 0) {
     return response; // opaque: its headers cannot be changed
   }
-  const headers = new Headers(response.headers);
+  const headers = decodedHeaders(response.headers);
   for (const [name, value] of Object.entries(ISOLATION)) {
     headers.set(name, value);
   }

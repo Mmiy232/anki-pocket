@@ -2,7 +2,8 @@
 // test/offline.browser.test.ts: built with BASE=/anki-pocket/ and served under that
 // sub-path with NO COOP/COEP headers (like Pages), so only the service worker can make
 // the page cross-origin isolated. Like Pages it sends `Access-Control-Allow-Origin: *`
-// and no CORP.
+// and no CORP, and gzips what it sends (`Content-Encoding: gzip`, the compressed
+// Content-Length) when the browser accepts it.
 //
 // It holds three builds and serves one at a time (offline.browser.test.ts switches):
 //   a       this build, as `npm run build` makes it (vite build, engine, precache manifest)
@@ -33,6 +34,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -127,6 +129,20 @@ const types = {
   ".woff": "font/woff",
   ".md": "text/markdown",
 };
+/** Gzipped files (by path and modification time): each is compressed once. */
+const gzipped = new Map();
+function gzipOf(file) {
+  const key = `${file}:${statSync(file).mtimeMs}`;
+  let body = gzipped.get(key);
+  if (!body) {
+    body = gzipSync(readFileSync(file));
+    gzipped.set(key, body);
+  }
+  return body;
+}
+/** Already compressed: sent as they are. */
+const COMPRESSED = new Set([".png", ".woff", ".woff2"]);
+
 createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   const control = /^\/__pages\/(serve|network|stale)\/([a-z]+)$/.exec(url.pathname);
@@ -170,9 +186,16 @@ createServer((req, res) => {
     return;
   }
   // Deliberately no COOP/COEP; GitHub Pages allows CORS on every file.
-  res.writeHead(200, {
+  const headers = {
     "content-type": types[extname(file)] ?? "application/octet-stream",
     "access-control-allow-origin": "*",
-  });
+  };
+  if (/\bgzip\b/.test(req.headers["accept-encoding"] ?? "") && !COMPRESSED.has(extname(file))) {
+    const body = gzipOf(file);
+    res.writeHead(200, { ...headers, "content-encoding": "gzip", "content-length": body.length, vary: "Accept-Encoding" });
+    res.end(body);
+    return;
+  }
+  res.writeHead(200, headers);
   createReadStream(file).pipe(res);
 }).listen(port, () => console.log(`pages server on http://localhost:${port}${base}`));

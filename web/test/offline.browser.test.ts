@@ -265,6 +265,29 @@ test("works offline after first load", async ({ page, context, request }) => {
   expect(errors).toEqual([]);
 });
 
+test("files the service worker rebuilds keep no gzip headers of the server", async ({ page }) => {
+  await openApp(page);
+  await controlledBySw(page);
+  // The server gzips (like Pages): the browser decodes the bytes, so a Response rebuilt
+  // from them must not say gzip, nor the compressed length.
+  const raw = await page.request.get("/anki-pocket/anki/reviewer.css", { headers: { "accept-encoding": "gzip" } });
+  expect(raw.headers()["content-encoding"]).toBe("gzip");
+  const headers = await page.evaluate(async () => {
+    const check = async (response: Response) => [
+      response.headers.get("content-encoding"),
+      response.headers.get("content-length") === null ||
+        Number(response.headers.get("content-length")) === (await response.clone().arrayBuffer()).byteLength,
+    ];
+    const name = (await caches.keys()).find((n) => n.startsWith("anki-pocket-"))!;
+    const cache = await caches.open(name);
+    const cached = await Promise.all((await cache.keys()).map(async (request) => check((await cache.match(request))!)));
+    // Not in the cache (a query): from the network, through the worker.
+    const network = await check(await fetch(`${location.pathname}anki/reviewer.css?not-cached`));
+    return { cached: [...new Set(cached.map((c) => JSON.stringify(c)))], network };
+  });
+  expect(headers).toEqual({ cached: [JSON.stringify([null, true])], network: [null, true] });
+});
+
 test("update banner waits for study to end", async ({ page, request }) => {
   const errors: string[] = [];
   await openApp(page, errors);
