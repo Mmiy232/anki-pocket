@@ -127,6 +127,7 @@ name = "anki-wasm"
 version = "0.1.0"
 dependencies = [
  "anki",
+ "rayon",
 ]
 
 [[package]]

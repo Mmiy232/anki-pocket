@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 anki = { path = "/root/src/anki/rslib" }
+# rslib's own rayon (same version, from Cargo.lock): ap_open sizes its global pool.
+rayon = "1.12"
 
 # Stand-alone workspace: this crate lives outside Anki's workspace.
 [workspace]

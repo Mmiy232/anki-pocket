@@ -5,6 +5,7 @@ use std::ffi::c_char;
 use std::ffi::c_void;
 use std::ffi::CStr;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use anki::backend::init_backend;
 use anki::backend::Backend;
@@ -35,13 +36,39 @@ unsafe fn write_output(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usiz
     }
 }
 
+/// Threads of rayon's global pool (rslib's FSRS code runs on it).
+///
+/// Every thread here is a Web Worker from Emscripten's fixed pool (`PTHREAD_POOL_SIZE`
+/// in .cargo/config.toml, which counts these). By default rayon starts one thread per
+/// CPU core (navigator.hardwareConcurrency): more than the pool holds. A thread that
+/// finds the pool empty needs a new Worker, and that Worker cannot start while the
+/// engine's thread is blocked in a command waiting for it: the engine hangs.
+const RAYON_THREADS: usize = 2;
+
+/// The outcome of building rayon's global pool (see `ap_open`).
+static RAYON_POOL: OnceLock<Result<(), String>> = OnceLock::new();
+
 /// Decodes a `BackendInit` protobuf and stores the backend.
 /// Returns 1 on success, 0 on failure. If a backend already exists, returns 0
-/// and leaves it untouched: it is never silently replaced.
+/// and leaves it untouched: it is never silently replaced. Failures are logged
+/// to stderr (the browser console).
 #[no_mangle]
 pub unsafe extern "C" fn ap_open(init_ptr: *const u8, init_len: usize) -> u32 {
     let mut slot = BACKEND.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_some() {
+        eprintln!("ap_open: the engine is already open");
+        return 0;
+    }
+    // Start rayon's global pool now, with a fixed size, while the Worker pool is
+    // full. Once per module: rayon cannot build its global pool twice.
+    let rayon_pool = RAYON_POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(RAYON_THREADS)
+            .build_global()
+            .map_err(|e| e.to_string())
+    });
+    if let Err(e) = rayon_pool {
+        eprintln!("ap_open: rayon thread pool: {e}");
         return 0;
     }
     match init_backend(input_slice(init_ptr, init_len)) {
@@ -49,7 +76,10 @@ pub unsafe extern "C" fn ap_open(init_ptr: *const u8, init_len: usize) -> u32 {
             *slot = Some(backend);
             1
         }
-        Err(_) => 0,
+        Err(e) => {
+            eprintln!("ap_open: {e}");
+            0
+        }
     }
 }
 

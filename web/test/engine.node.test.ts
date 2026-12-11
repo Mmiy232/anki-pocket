@@ -167,4 +167,21 @@ describe("anki wasm engine (node)", () => {
     expect(late.code).toBe(1);
     expect(errorMessage(late.output)).toBe("CollectionNotOpen");
   });
+
+  it("ap_open logs why it failed to stderr", async () => {
+    const { default: createAnkiEngine } = await import(/* @vite-ignore */ pathToFileURL(enginePath).href);
+    const stderr: string[] = [];
+    const m: EngineModule = await createAnkiEngine({ printErr: (line: string) => stderr.push(line) });
+
+    // Not a BackendInit message: field 1 says 5 bytes follow, there are none.
+    const [badPtr, badLen] = copyIn(m, [0x0a, 0x05]);
+    expect(m._ap_open(badPtr, badLen)).toBe(0);
+    m._free(badPtr);
+    expect(stderr.join("\n")).toContain("ap_open: couldn't decode init request");
+
+    // The failure left nothing half-open: a good init still works.
+    const [initPtr, initLen] = copyIn(m, stringField(1, "en"));
+    expect(m._ap_open(initPtr, initLen)).toBe(1);
+    m._free(initPtr);
+  });
 });

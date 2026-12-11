@@ -1,0 +1,17 @@
+diff --git a/rslib/src/import_export/package/colpkg/export.rs b/rslib/src/import_export/package/colpkg/export.rs
+index 97db795..71d7890 100644
+--- a/rslib/src/import_export/package/colpkg/export.rs
++++ b/rslib/src/import_export/package/colpkg/export.rs
+@@ -207,7 +207,11 @@ impl Collection {
+ /// Copy contents of reader into writer, compressing as we copy.
+ fn zstd_copy(reader: &mut impl Read, writer: &mut impl Write, size: usize) -> Result<()> {
+     let mut encoder = Encoder::new(writer, 0)?;
+-    if size > MULTITHREAD_MIN_BYTES {
++    // Not in the browser (Emscripten): each thread there runs on a Web Worker from a
++    // small fixed pool, and zstd would ask for one per CPU core. A thread that finds
++    // the pool empty needs a new Worker, which cannot start while this thread blocks
++    // waiting for it, so the export would hang.
++    if cfg!(not(target_os = "emscripten")) && size > MULTITHREAD_MIN_BYTES {
+         encoder.multithread(num_cpus::get() as u32)?;
+     }
+     io::copy(reader, &mut encoder)?;

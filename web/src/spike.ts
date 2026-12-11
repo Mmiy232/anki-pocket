@@ -5,15 +5,24 @@
 import { ensureIsolation } from "./coi";
 import { call, closeEngine } from "./engine/client";
 import { importPackage, type ImportProgress } from "./engine/importer";
-import { FILE_BEGIN, FILE_END, MEMORY } from "./engine/ops";
+import { FILE_BEGIN, FILE_END, FILE_REMOVE, MEMORY } from "./engine/ops";
 import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
+import { GetRetentionWorkloadRequest, GetRetentionWorkloadResponse } from "./engine/proto/anki/deck_config_pb";
 import { DeckId, DeckNames, GetDeckNamesRequest } from "./engine/proto/anki/decks_pb";
 import { String as GenericString } from "./engine/proto/anki/generic_pb";
 import { AddNoteRequest, AddNoteResponse, AddNotesRequest, AddNotesResponse, Note } from "./engine/proto/anki/notes_pb";
 import { NotetypeId } from "./engine/proto/anki/notetypes_pb";
-import { CardAnswer, CardAnswer_Rating, GetQueuedCardsRequest, QueuedCards } from "./engine/proto/anki/scheduler_pb";
+import { ExportCollectionPackageRequest } from "./engine/proto/anki/import_export_pb";
+import {
+  CardAnswer,
+  CardAnswer_Rating,
+  ComputeFsrsParamsRequest,
+  ComputeFsrsParamsResponse,
+  GetQueuedCardsRequest,
+  QueuedCards,
+} from "./engine/proto/anki/scheduler_pb";
 import { SearchRequest, SearchResponse } from "./engine/proto/anki/search_pb";
 
 const DEFAULT_DECK = 1n;
@@ -39,8 +48,8 @@ async function searchCount(search: string): Promise<number> {
   return SearchResponse.fromBinary(await call("searchCards", new SearchRequest({ search }).toBinary())).ids.length;
 }
 
-/** Answers the first queued card of the current deck Good; returns its id. */
-async function answerFirstGood(): Promise<string> {
+/** Answers the first queued card of the current deck Good (at `answeredAtMillis`, default now); returns its id. */
+async function answerFirstGood(answeredAtMillis = Date.now()): Promise<string> {
   const queued = QueuedCards.fromBinary(await call("getQueuedCards", new GetQueuedCardsRequest({ fetchLimit: 1 }).toBinary()));
   const first = queued.cards[0];
   if (!first?.card || !first.states) {
@@ -51,7 +60,7 @@ async function answerFirstGood(): Promise<string> {
     currentState: first.states.current,
     newState: first.states.good,
     rating: CardAnswer_Rating.GOOD,
-    answeredAtMillis: BigInt(Date.now()),
+    answeredAtMillis: BigInt(answeredAtMillis),
     millisecondsTaken: 1000,
   });
   await call("answerCard", answer.toBinary());
@@ -191,6 +200,46 @@ function importPickedConcurrently(n: number): Promise<ImportRun[]> {
   return Promise.all(Array.from({ length: n }, () => importPicked()));
 }
 
+// Engine calls that start threads in rslib (rayon, zstd, std::thread). Tests use them
+// to check that the engine's thread pool never runs dry (that would hang the engine).
+
+/** FSRS-6 default parameters (fsrs 6.6.2, DEFAULT_PARAMETERS). */
+const FSRS6_DEFAULTS = [
+  0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483,
+  0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
+];
+
+/** Workload per desired retention for the whole collection (rayon); returns how many retentions it costed. */
+async function retentionWorkload(): Promise<number> {
+  const req = new GetRetentionWorkloadRequest({ w: FSRS6_DEFAULTS, search: "" });
+  return Object.keys(GetRetentionWorkloadResponse.fromBinary(await call("getRetentionWorkload", req.toBinary())).costs).length;
+}
+
+/** FSRS parameter optimisation over the whole collection (progress thread, rayon). */
+async function computeFsrsParams(): Promise<{ fsrsItems: number; params: number }> {
+  const req = new ComputeFsrsParamsRequest({ search: "", currentParams: FSRS6_DEFAULTS, numOfRelearningSteps: 1 });
+  const res = ComputeFsrsParamsResponse.fromBinary(await call("computeFsrsParams", req.toBinary()));
+  return { fsrsItems: res.fsrsItems, params: res.params.length };
+}
+
+/**
+ * Exports the collection as a .colpkg to /anki/import/<name> (zstd; multithreaded in
+ * stock rslib for collections over 10 MiB), returns the package's size and removes it.
+ * rslib closes the collection when it exports it; this reopens it.
+ */
+async function exportCollection(includeMedia = true, name = "export-test.colpkg"): Promise<number> {
+  const path = `/anki/import/${name}`;
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("import", { create: true }); // rslib does not create it
+  await call("exportCollectionPackage", new ExportCollectionPackageRequest({ outPath: path, includeMedia }).toBinary());
+  // The collection is closed now: tell storage.ts, so openCollection() opens it again.
+  await closeCollection().catch(() => {});
+  const file = await (await dir.getFileHandle(name)).getFile();
+  await call(FILE_REMOVE, new TextEncoder().encode(path));
+  await openCollection();
+  return file.size;
+}
+
 /** Test helper: runs one of the Worker's own file ops on `path`; "ok" or the error message. */
 async function fileOp(method: string, path: string): Promise<string> {
   try {
@@ -316,6 +365,9 @@ const spike = {
   reviewAnswerTwice,
   reviewCounts,
   importPickedConcurrently,
+  retentionWorkload,
+  computeFsrsParams,
+  exportCollection,
   fileOp,
   kill,
 };
