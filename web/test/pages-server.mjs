@@ -13,6 +13,10 @@
 // Control (outside the site's path):
 //   GET /__pages/serve/<a|b|legacy>   serve that build from now on (a at start)
 //   GET /__pages/network/<on|off>     off: drop every connection to the site, like no network
+//   GET /__pages/stale/<off|plain|always>
+//                                     a stale CDN edge: while serving b, index.html comes
+//                                     from a, always or only for the URL without a query
+//                                     (`?v=<build>` then gets b's own bytes)
 // usage: node test/pages-server.mjs <port>
 import { execFileSync } from "node:child_process";
 import {
@@ -101,6 +105,8 @@ if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== LEGACY_COMMIT) {
 
 let serving = "a";
 let networkOn = true;
+/** off | plain | always (see the header). */
+let stale = "off";
 
 const types = {
   ".html": "text/html",
@@ -115,13 +121,15 @@ const types = {
 };
 createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
-  const control = /^\/__pages\/(serve|network)\/([a-z]+)$/.exec(url.pathname);
+  const control = /^\/__pages\/(serve|network|stale)\/([a-z]+)$/.exec(url.pathname);
   if (control) {
     const [, what, value] = control;
     if (what === "serve" && value in builds) {
       serving = value;
     } else if (what === "network" && (value === "on" || value === "off")) {
       networkOn = value === "on";
+    } else if (what === "stale" && ["off", "plain", "always"].includes(value)) {
+      stale = value;
     } else {
       res.writeHead(400).end("unknown");
       return;
@@ -137,8 +145,11 @@ createServer((req, res) => {
     res.writeHead(404).end("not under " + base);
     return;
   }
-  const out = builds[serving];
-  let file = normalize(join(out, decodeURIComponent(url.pathname.slice(base.length))));
+  const path = decodeURIComponent(url.pathname.slice(base.length));
+  const staleEdge =
+    serving === "b" && (path === "" || path === "index.html") && (stale === "always" || (stale === "plain" && !url.search));
+  const out = staleEdge ? builds.a : builds[serving];
+  let file = normalize(join(out, path));
   if (file !== out && !file.startsWith(out + sep)) {
     res.writeHead(403).end();
     return;

@@ -7,9 +7,12 @@
 //   legacy  the app as it was before sw.js (commit LEGACY_COMMIT in pages-server.mjs),
 //           isolated by coi-sw.js, which is live on the user's iPhone
 // `/__pages/network/off` makes the server drop every connection (with the browser
-// context offline too), so nothing can come from the network.
+// context offline too), so nothing can come from the network. `/__pages/stale/<mode>`
+// plays a CDN edge that still has build a's index.html while serving build b: "always",
+// or "plain" (only for the URL without a query; `?v=<build>` gets b's bytes).
 // Run: npx playwright test --project=pages-chromium
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type BrowserContext, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
@@ -33,6 +36,39 @@ async function serve(request: APIRequestContext, build: "a" | "b" | "legacy"): P
   expect((await request.get(`/__pages/serve/${build}`)).ok()).toBe(true);
 }
 
+/** A stale CDN edge for index.html while serving build b (see the header). */
+async function stale(request: APIRequestContext, mode: "off" | "plain" | "always"): Promise<void> {
+  expect((await request.get(`/__pages/stale/${mode}`)).ok()).toBe(true);
+}
+
+/** The files of build a, as sw.js precaches them (all but the two workers), sorted. */
+function buildFiles(): string[] {
+  const dist = fileURLToPath(new URL("../dist-pages/", import.meta.url));
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      return statSync(path).isDirectory() ? walk(path) : [relative(dist, path).split(sep).join("/")];
+    });
+  return walk(dist)
+    .filter((file) => file !== "sw.js" && file !== "coi-sw.js")
+    .sort();
+}
+
+/** The paths (and queries) in this app's cache (there must be exactly one), sorted. */
+function cachedPaths(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const names = (await caches.keys()).filter((name) => name.startsWith("anki-pocket-"));
+    if (names.length !== 1) {
+      throw new Error(`expected one cache, found ${names.join(", ")}`);
+    }
+    const keys = await (await caches.open(names[0])).keys();
+    return keys.map((request) => {
+      const url = new URL(request.url);
+      return url.pathname + url.search;
+    }).sort();
+  });
+}
+
 /** Network on or off: the browser context and the server both. */
 async function network(context: BrowserContext, request: APIRequestContext, on: boolean): Promise<void> {
   expect((await request.get(`/__pages/network/${on ? "on" : "off"}`)).ok()).toBe(true);
@@ -41,11 +77,13 @@ async function network(context: BrowserContext, request: APIRequestContext, on: 
 
 test.beforeEach(async ({ request }) => {
   await serve(request, "a");
+  await stale(request, "off");
   expect((await request.get("/__pages/network/on")).ok()).toBe(true);
 });
 
 test.afterEach(async ({ request }) => {
   await serve(request, "a");
+  await stale(request, "off");
   expect((await request.get("/__pages/network/on")).ok()).toBe(true);
 });
 
@@ -201,6 +239,8 @@ test("works offline after first load", async ({ page, context, request }) => {
 
   await backToDecks(page);
   await expect(count(page, "Pocket Features", "new")).toHaveText(/^2 new$/);
+  // Nothing but the build was cached: no deck, no media, nothing fetched at run time.
+  expect(await cachedPaths(page)).toEqual(buildFiles().map((file) => `/anki-pocket/${file}`).sort());
   expect(fromFrame).toEqual([]);
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);
@@ -276,6 +316,85 @@ test("old caches are removed after update", async ({ page, request }) => {
   expect(own).toHaveLength(1);
   expect(own[0]).toMatch(/^anki-pocket-[0-9a-f]{16}$/);
   expect(own[0]).not.toBe(before[0]);
+});
+
+test("a new version seen through a stale CDN edge is not installed: the old one keeps working", async ({ page, context, request }) => {
+  const errors: string[] = [];
+  await openApp(page, errors);
+  await controlledBySw(page);
+  await importDeck(page, SMALL);
+  const before = await cacheNames(page);
+
+  // Build b's sw.js, but the edge still sends build a's index.html, by any URL.
+  await serve(request, "b");
+  await stale(request, "always");
+  const state = await page.evaluate(async () => {
+    const registration = (await navigator.serviceWorker.getRegistration())!;
+    const found = new Promise<ServiceWorker>((resolve) =>
+      registration.addEventListener("updatefound", () => resolve(registration.installing!), { once: true }),
+    );
+    await registration.update();
+    const worker = await found;
+    await new Promise<void>((resolve) => {
+      const settled = () => worker.state !== "installing" && (worker.removeEventListener("statechange", settled), resolve());
+      worker.addEventListener("statechange", settled);
+      settled();
+    });
+    return worker.state;
+  });
+  expect(state).toBe("redundant");
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting ?? null)).toBeNull();
+  expect(await cacheNames(page)).toEqual(before); // no cache of build b, a's kept
+  await expect(page.getByRole("button", { name: BANNER })).toHaveCount(0);
+
+  // The app keeps working on build a, online and offline.
+  await page.reload();
+  await decksShown(page);
+  expect(await page.evaluate(() => document.querySelector('meta[name="pocket-build"]'))).toBeNull();
+  await network(context, request, false);
+  await page.reload();
+  await decksShown(page);
+  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
+  await expect(count(page, "Pocket Small", "new")).toHaveText(/^20 new$/);
+  expect(errors).toEqual([]);
+});
+
+test("a stale CDN edge is passed by the cache-busted retry", async ({ page, context, request }) => {
+  await openApp(page);
+  await controlledBySw(page);
+  // The plain URL of index.html is stale; `?v=<build b>` reaches b's bytes.
+  await serve(request, "b");
+  await stale(request, "plain");
+  await cameToFront(page);
+  await updateWaiting(page);
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: BANNER }).click();
+  await reloaded;
+  await decksShown(page);
+  await expect(page.locator('meta[name="pocket-build"]')).toHaveAttribute("content", "b");
+  // Stored under the clean URL: offline the cached page is b's.
+  await network(context, request, false);
+  await page.reload();
+  await decksShown(page);
+  await expect(page.locator('meta[name="pocket-build"]')).toHaveAttribute("content", "b");
+  expect(await cachedPaths(page)).toEqual(buildFiles().map((file) => `/anki-pocket/${file}`).sort());
+});
+
+test("an evicted cache is filled again by itself", async ({ page, context, request }) => {
+  await openApp(page);
+  await controlledBySw(page);
+  const [name] = await cacheNames(page);
+  // The browser dropped the cache (storage pressure) but kept the worker.
+  expect(await page.evaluate((cache) => caches.delete(cache), name)).toBe(true);
+  // The next request of a build file misses the cache: the worker fetches it and
+  // precaches the build again (verified) in the background.
+  expect(await page.evaluate(async () => (await fetch(`${location.pathname}anki/reviewer.css`)).status)).toBe(200);
+  await expect.poll(() => cacheNames(page), { timeout: 60_000 }).toEqual([name]);
+  await expect.poll(() => cachedPaths(page), { timeout: 60_000 }).toEqual(buildFiles().map((file) => `/anki-pocket/${file}`).sort());
+  await network(context, request, false);
+  await page.reload();
+  await decksShown(page);
+  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
 });
 
 test("a phone on coi-sw.js moves to sw.js without losing isolation or reloading on Study", async ({ page, context, request }) => {

@@ -236,6 +236,35 @@ test("MathJax renders", async ({ page }) => {
   expect(noise).toEqual([]);
 });
 
+test("a card without math loads no MathJax", async ({ page }) => {
+  // The app's window records what the card page asks for.
+  await page.addInitScript(() => {
+    if (window === window.top) {
+      const asked: string[] = [];
+      (window as unknown as { asked: string[] }).asked = asked;
+      addEventListener("message", (event) => {
+        const type = (event.data as { pocketCard?: unknown } | null)?.pocketCard;
+        if (typeof type === "string") {
+          asked.push(type);
+        }
+      });
+    }
+  });
+  await openApp(page);
+  await importDeck(page, FEATURES);
+  await study(page, "Pocket Features");
+  await expectCard(page, "ما هي الرئة؟"); // the Arabic card: no \( or \[
+  const asked = () => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+  expect(await asked()).toContain("ready");
+  expect(await asked()).not.toContain("mathjax");
+  expect(await card(page).locator("body").evaluate(() => typeof (window as unknown as { MathJax?: unknown }).MathJax)).toBe("undefined");
+  // The math card does load it.
+  await answerWith(page, "Easy");
+  await expectCard(page, /x/);
+  await expect(card(page).locator("mjx-container")).toHaveCount(1);
+  expect(await asked()).toContain("mathjax");
+});
+
 test("missing and non-ASCII media do not break the card", async ({ page }) => {
   const errors: string[] = [];
   await openApp(page, errors);

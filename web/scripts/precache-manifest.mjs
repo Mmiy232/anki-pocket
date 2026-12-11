@@ -1,6 +1,8 @@
 // Writes the precache manifest into the built service worker (after `vite build` and
-// `stage-engine.mjs stage`, which puts the engine in): the list of every file of the
-// build, relative to sw.js, and a hash of all of them and of the worker's own code: the
+// `stage-engine.mjs stage`, which puts the engine in): every file of the build,
+// relative to sw.js, with the sha256 (hex) of its bytes, which the worker checks before
+// it stores the file (a CDN edge may still serve the build before); and a hash of all
+// of them and of the worker's own code: the
 // version of the service worker and its cache's name (src/sw.ts). Any change to any
 // file (the page, a hashed asset, Anki's files, the engine, the worker) makes a new
 // sw.js, so the browser installs it.
@@ -30,10 +32,11 @@ const files = walk(dist)
 let sw = readFileSync(swPath, "utf8");
 // The worker's own code counts too: a change to it alone is a new version as well.
 const hash = createHash("sha256").update(sw).update("\0");
-for (const file of files) {
-  hash.update(`${file}\0`);
-  hash.update(createHash("sha256").update(readFileSync(join(dist, file))).digest());
-}
+const entries = files.map((file) => {
+  const sha = createHash("sha256").update(readFileSync(join(dist, file))).digest("hex");
+  hash.update(`${file}\0${sha}\0`);
+  return [file, sha];
+});
 const build = hash.digest("hex").slice(0, 16);
 
 if (/^\s*(import|export)\b|\bimport\s*\(|\bfrom\s*["']/m.test(sw)) {
@@ -46,6 +49,6 @@ if (!sw.match(BUILD) || !sw.match(FILES)) {
   console.error(`${swPath} has no __POCKET_BUILD__ / ["__POCKET_FILES__"] placeholders (written already?)`);
   process.exit(1);
 }
-sw = sw.replace(BUILD, build).replace(FILES, () => JSON.stringify(files));
+sw = sw.replace(BUILD, build).replace(FILES, () => JSON.stringify(entries));
 writeFileSync(swPath, sw);
 console.log(`precache manifest: ${files.length} files, build ${build}`);

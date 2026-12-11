@@ -1,7 +1,9 @@
 // Node tests for scripts/precache-manifest.mjs: after `vite build` it writes into
-// dist/sw.js the list of every built file (what the service worker precaches) and a hash
-// of all of them (its cache name), so any change to any file is a new version.
+// dist/sw.js every built file with the sha256 of its bytes (what the service worker
+// precaches, and checks it got) and a hash of all of them (its cache name), so any
+// change to any file is a new version.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,12 +35,12 @@ function run(dir: string): void {
   execFileSync(process.execPath, [SCRIPT, dir], { stdio: "pipe" });
 }
 
-/** The build hash and file list written into `dir`/sw.js. */
-function manifest(dir: string): { build: string; files: string[] } {
+/** The build hash and the files (with their sha256) written into `dir`/sw.js. */
+function manifest(dir: string): { build: string; files: string[]; hashes: Record<string, string> } {
   const sw = readFileSync(join(dir, "sw.js"), "utf8");
   const build = /anki-pocket-([0-9a-f]+)"/.exec(sw)?.[1] ?? "";
-  const files = JSON.parse(/t=(\[[^\]]*\])/.exec(sw)?.[1] ?? "null") as string[];
-  return { build, files };
+  const entries = JSON.parse(/t=(\[\[.*?\]\])/.exec(sw)?.[1] ?? "null") as [string, string][];
+  return { build, files: entries.map(([file]) => file), hashes: Object.fromEntries(entries) };
 }
 
 const SITE = {
@@ -65,6 +67,11 @@ describe("precache-manifest", () => {
       "spike.html",
     ]);
     expect(hash).toMatch(/^[0-9a-f]{16}$/);
+    // Each file with the sha256 of its bytes: the worker stores only what matches.
+    const { hashes } = manifest(dir);
+    for (const file of files) {
+      expect(hashes[file], file).toBe(createHash("sha256").update(readFileSync(join(dir, file))).digest("hex"));
+    }
     expect(readFileSync(join(dir, "sw.js"), "utf8")).not.toContain("__POCKET_");
   });
 

@@ -10,11 +10,11 @@
 //
 // Messages to the app, each with this page's token (<meta name="pocket-token">, which
 // the app checks): { pocketCard: "media" } (asks for the Blobs of the card's media),
-// { pocketCard: "mathjax" } (asks for MathJax), { pocketCard: "tap", x } (x: where
-// across the card, 0 left edge to 1 right edge, for the tap zones), { pocketCard: "link",
-// href } (a link the app may open outside), { pocketCard: "play", sound: "q:0" } (a
-// sound's play button: the app plays it), { pocketCard: "ready" } (media in place, math
-// typeset).
+// { pocketCard: "mathjax" } (asks for MathJax; only a card with math), { pocketCard:
+// "tap", x } (x: where across the card, 0 left edge to 1 right edge, for the tap zones),
+// { pocketCard: "link", href } (a link the app may open outside), { pocketCard: "play",
+// sound: "q:0" } (a sound's play button: the app plays it), { pocketCard: "ready" }
+// (media in place, math typeset).
 // From the app: { pocketMedia: { [media token]: Blob } } and { pocketMathJax: { config,
 // script, fonts: { [file name]: Blob } } } (Anki's MathJax configuration, MathJax's
 // combined component and its fonts).
@@ -309,14 +309,27 @@
   /**
    * This script as a file (its URL) in a card page of the app before it inlined it (the
    * app before sw.js, still open when this version was published): that page loads
-   * Anki's MathJax itself, and its CSP allows fonts from the files' folder.
+   * Anki's MathJax itself, and its CSP allows fonts from the files' folder. That app
+   * does not answer "mathjax": never ask it.
    */
   const ownUrl = document.currentScript?.src ?? "";
 
-  /** MathJax for this page: the app's (from its Blobs), or the one an older page loaded. */
+  /**
+   * The card has math for MathJax: Anki's own test (its reviewer typesets only a card
+   * whose HTML holds a \[...\] or \(...\) pair; its MathJax configuration has no
+   * other delimiters).
+   */
+  const MATH = /\\\[(.*?)\\\]|\\\((.*?)\\\)/su;
+
+  /** MathJax for this page: none for a card without math; the app's (from its Blobs), or the one an older page loaded. */
   function startMathJax() {
-    if (ownUrl && window.MathJax?.startup?.promise) {
-      pointFonts((file) => new URL(`js/vendor/mathjax/output/chtml/fonts/woff-v2/${file}`, ownUrl).href);
+    if (ownUrl) {
+      if (window.MathJax?.startup?.promise) {
+        pointFonts((file) => new URL(`js/vendor/mathjax/output/chtml/fonts/woff-v2/${file}`, ownUrl).href);
+      }
+      return Promise.resolve();
+    }
+    if (!MATH.test(document.getElementById("qa")?.innerHTML ?? "")) {
       return Promise.resolve();
     }
     return loadMathJax();

@@ -1,10 +1,7 @@
-// LEGACY: the service worker before sw.js (src/sw.ts), kept at its old URL for phones
-// it still controls. It only re-serves every same-origin response from the network with
-// COOP/COEP/CORP so SharedArrayBuffer (wasm pthreads) works; it caches nothing. Nothing
-// registers it any more: the app (src/coi.ts) registers sw.js in the same scope, which
-// replaces it, and sw.js takes over at once when it finds this worker active (no
-// reload: the page already runs sw.js's build). Until then this keeps the page
-// isolated, so the handover never loses isolation. Do not change what it does.
+// Cross-origin isolation for hosts that cannot send headers (GitHub Pages).
+// Re-serves every same-origin response with COOP/COEP/CORP so SharedArrayBuffer
+// (wasm pthreads) works. Registered by src/coi.ts; relative paths only, so it
+// works under any sub-path (https://user.github.io/anki-pocket/).
 // License: GNU AGPL, version 3 or later.
 
 self.addEventListener("install", () => self.skipWaiting());
