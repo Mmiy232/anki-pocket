@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The app's line icons (original drawings, 24×24, in the current text colour). */
-  export type IconName = "decks" | "browse" | "add" | "stats" | "settings" | "chevron-left" | "chevron-right" | "external" | "tabs";
+  export type IconName = "decks" | "browse" | "add" | "stats" | "settings" | "chevron-left" | "chevron-right" | "external" | "tabs" | "check" | "alert";
 </script>
 
 <script lang="ts">
@@ -49,6 +49,10 @@
     <!-- Two windows: "open in another tab". -->
     <rect x="3" y="7" width="13" height="13" rx="2.5" />
     <path d="M8 4h10.5A2.5 2.5 0 0 1 21 6.5V17" />
+  {:else if name === "check"}
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  {:else if name === "alert"}
+    <path d="M12 7.5v6M12 17h.01" />
   {/if}
 </svg>
 

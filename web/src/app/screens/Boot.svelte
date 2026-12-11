@@ -2,6 +2,7 @@
   // Full-screen states before the app can show: starting, open in another tab, failed.
   import Button from "../ui/Button.svelte";
   import Icon, { type IconName } from "../ui/Icon.svelte";
+  import Spinner from "../ui/Spinner.svelte";
 
   let {
     title,
@@ -32,11 +33,7 @@
   </div>
   <h1>{title}</h1>
   {#if busy}
-    <div class="spinner" role="progressbar" aria-label="Working">
-      {#each { length: 8 }, i}
-        <span style="transform: rotate({i * 45}deg); animation-delay: {(i - 8) * 0.1}s"></span>
-      {/each}
-    </div>
+    <div class="busy"><Spinner /></div>
   {/if}
   {#if message}
     <p class="message">{message}</p>
@@ -102,32 +99,7 @@
     margin-top: 28px;
   }
 
-  /* The iOS activity indicator: 8 fading spokes. */
-  .spinner {
-    position: relative;
-    width: 24px;
-    height: 24px;
+  .busy {
     margin-top: 18px;
-  }
-
-  .spinner span {
-    position: absolute;
-    left: 10.5px;
-    top: 0;
-    width: 3px;
-    height: 7px;
-    border-radius: 1.5px;
-    background: var(--gray);
-    transform-origin: 1.5px 12px;
-    animation: spoke 0.8s linear infinite;
-  }
-
-  @keyframes spoke {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0.2;
-    }
   }
 </style>

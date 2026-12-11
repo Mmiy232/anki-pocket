@@ -8,6 +8,7 @@
   import { onEngineRestart, startSession } from "../engine/session";
   import { nav, TABS, type Screen } from "./nav.svelte";
   import Boot from "./screens/Boot.svelte";
+  import Decks from "./screens/Decks.svelte";
   import Placeholder from "./screens/Placeholder.svelte";
   import Settings from "./screens/Settings.svelte";
   import ScreenHost from "./ui/ScreenHost.svelte";
@@ -17,16 +18,9 @@
 
   /** Every screen the app can show, by name. A tab's first screen is named after the tab. */
   const screens: Record<string, Registered> = {
-    decks: {
-      component: Placeholder,
-      props: {
-        title: "Decks",
-        large: true,
-        icon: "decks",
-        message: "No decks yet",
-        detail: "Importing and studying your decks comes in the next update.",
-      },
-    },
+    decks: { component: Decks },
+    /** A deck's study screen: `{ deckId: bigint, title: deck name }`. Built in Task 5. */
+    study: { component: Placeholder, props: { message: "Studying comes in the next update" } },
     browse: { component: Placeholder, props: { title: "Browse", large: true, icon: "browse" } },
     add: { component: Placeholder, props: { title: "Add", large: true, icon: "add" } },
     stats: { component: Placeholder, props: { title: "Stats", large: true, icon: "stats" } },

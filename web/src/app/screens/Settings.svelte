@@ -3,6 +3,7 @@
   // The theme, study and backup settings come in Phase 2c.
   import { onMount } from "svelte";
   import { storageUsage } from "../../engine/storage";
+  import { formatBytes } from "../format";
   import List from "../ui/List.svelte";
   import Page from "../ui/Page.svelte";
   import Row from "../ui/Row.svelte";
@@ -17,19 +18,6 @@
       () => (storage = "Unknown"),
     );
   });
-
-  /** Bytes as iOS shows them (powers of 1000): "1.2 MB". */
-  function formatBytes(bytes: number): string {
-    const units = ["bytes", "KB", "MB", "GB", "TB"];
-    let value = bytes;
-    let unit = 0;
-    while (value >= 1000 && unit < units.length - 1) {
-      value /= 1000;
-      unit++;
-    }
-    const digits = unit === 0 || value >= 100 ? 0 : 1;
-    return `${value.toFixed(digits)} ${units[unit]}`;
-  }
 </script>
 
 <Page title="Settings" large>

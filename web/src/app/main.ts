@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later.
 import "./theme.css";
 import { mount } from "svelte";
+import { answer, deckCounts, nextCard } from "../engine/review";
 import { restartEngine } from "../engine/session";
 import App from "./App.svelte";
 import { nav, type Nav } from "./nav.svelte";
@@ -10,6 +11,11 @@ import { nav, type Nav } from "./nav.svelte";
 export interface PocketDevHooks {
   nav: Nav;
   restartEngine: typeof restartEngine;
+  /** The engine's counts of a deck (the Decks screen must show the same). */
+  deckCounts: typeof deckCounts;
+  /** Studies a deck without the Study screen: `answer((await nextCard(id))!.card, 3)`. */
+  nextCard: typeof nextCard;
+  answer: typeof answer;
 }
 
 declare global {
@@ -19,7 +25,7 @@ declare global {
 }
 
 if (import.meta.env.DEV) {
-  window.__pocket = { nav, restartEngine };
+  window.__pocket = { nav, restartEngine, deckCounts, nextCard, answer };
 }
 
 mount(App, { target: document.getElementById("app")! });

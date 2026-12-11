@@ -8,7 +8,7 @@
     "engine:save": "node scripts/stage-engine.mjs save",
     "test:node": "vitest run test/*.node.test.ts",
     "test:browser": "playwright test",
-    "check:svelte": "npx -y -p svelte-check@4.7.9 -p typescript@6 svelte-check --tsconfig ./tsconfig.json"
+    "check:svelte": "npx -y -p svelte-check@4.7.9 -p typescript@6.0.3 svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "^1.10.1",
