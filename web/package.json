@@ -1,0 +1,11 @@
+{
+  "name": "anki-pocket-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:node": "vitest run test/*.node.test.ts"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "anki-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Anki's Rust engine (rslib) behind a small C ABI, built for wasm32-unknown-emscripten"
+
+[[bin]]
+name = "anki-wasm"
+path = "src/main.rs"
+
+[dependencies]
+anki = { path = "/root/src/anki/rslib" }
+
+# Stand-alone workspace: this crate lives outside Anki's workspace.
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+codegen-units = 16

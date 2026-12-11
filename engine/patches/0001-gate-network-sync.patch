@@ -1,0 +1,742 @@
+diff --git a/rslib/Cargo.toml b/rslib/Cargo.toml
+index bd3d7eb..60caef2 100644
+--- a/rslib/Cargo.toml
++++ b/rslib/Cargo.toml
+@@ -50,9 +50,6 @@ anki_io.workspace = true
+ anki_proto.workspace = true
+ async-compression.workspace = true
+ async-trait.workspace = true
+-axum.workspace = true
+-axum-client-ip.workspace = true
+-axum-extra.workspace = true
+ bitflags.workspace = true
+ blake3.workspace = true
+ bytes.workspace = true
+@@ -72,7 +69,6 @@ fsrs.workspace = true
+ futures.workspace = true
+ hex.workspace = true
+ htmlescape.workspace = true
+-hyper.workspace = true
+ id_tree.workspace = true
+ itertools.workspace = true
+ nom.workspace = true
+@@ -89,7 +85,6 @@ pulldown-cmark.workspace = true
+ rand.workspace = true
+ rayon.workspace = true
+ regex.workspace = true
+-reqwest.workspace = true
+ rusqlite.workspace = true
+ rustls-pemfile.workspace = true
+ same-file.workspace = true
+@@ -104,9 +99,7 @@ sha2.workspace = true
+ snafu.workspace = true
+ strum.workspace = true
+ tempfile.workspace = true
+-tokio.workspace = true
+ tokio-util.workspace = true
+-tower-http.workspace = true
+ tracing.workspace = true
+ tracing-appender.workspace = true
+ tracing-subscriber.workspace = true
+@@ -116,5 +109,15 @@ unicode-normalization.workspace = true
+ zip.workspace = true
+ zstd.workspace = true
+ 
++# Network and sync crates are left out of the emscripten (Anki Pocket) build.
++[target.'cfg(not(target_os = "emscripten"))'.dependencies]
++axum.workspace = true
++axum-client-ip.workspace = true
++axum-extra.workspace = true
++hyper.workspace = true
++reqwest.workspace = true
++tokio.workspace = true
++tower-http.workspace = true
++
+ [target.'cfg(windows)'.dependencies]
+ windows.workspace = true
+diff --git a/rslib/src/backend/mod.rs b/rslib/src/backend/mod.rs
+index d0ef2ce..ec10bd1 100644
+--- a/rslib/src/backend/mod.rs
++++ b/rslib/src/backend/mod.rs
+@@ -3,34 +3,48 @@
+ 
+ mod adding;
+ mod ankidroid;
++#[cfg(not(target_os = "emscripten"))]
+ mod ankihub;
++#[cfg(not(target_os = "emscripten"))]
+ mod ankiweb;
+ mod card_rendering;
+ mod collection;
+ mod config;
+ pub(crate) mod dbproxy;
+ mod error;
++#[cfg(not(target_os = "emscripten"))]
+ mod github;
+ mod i18n;
+ mod import_export;
++#[cfg(not(target_os = "emscripten"))]
+ mod media;
+ mod ops;
++#[cfg(not(target_os = "emscripten"))]
+ mod sync;
++// Anki Pocket (emscripten): network and sync services answer "not supported".
++#[cfg(target_os = "emscripten")]
++mod offline;
+ 
+ use std::ops::Deref;
+ use std::result;
+ use std::sync::Arc;
+ use std::sync::Mutex;
++#[cfg(not(target_os = "emscripten"))]
+ use std::sync::OnceLock;
+ use std::thread::JoinHandle;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use futures::future::AbortHandle;
+ use prost::Message;
++#[cfg(not(target_os = "emscripten"))]
+ use reqwest::Client;
++#[cfg(not(target_os = "emscripten"))]
+ use tokio::runtime;
++#[cfg(not(target_os = "emscripten"))]
+ use tokio::runtime::Runtime;
+ 
+ use crate::backend::dbproxy::db_command_bytes;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::backend::sync::SyncState;
+ use crate::prelude::*;
+ use crate::progress::Progress;
+@@ -53,15 +67,21 @@ pub struct BackendInner {
+     col: Mutex<Option<Collection>>,
+     pub(crate) tr: I18n,
+     server: bool,
++    #[cfg(not(target_os = "emscripten"))]
+     sync_abort: Mutex<Option<AbortHandle>>,
+     progress_state: Arc<Mutex<ProgressState>>,
++    #[cfg(not(target_os = "emscripten"))]
+     runtime: OnceLock<Runtime>,
++    #[cfg(not(target_os = "emscripten"))]
+     state: Mutex<BackendState>,
+     backup_task: Mutex<Option<JoinHandle<Result<()>>>>,
++    #[cfg(not(target_os = "emscripten"))]
+     media_sync_task: Mutex<Option<JoinHandle<Result<()>>>>,
++    #[cfg(not(target_os = "emscripten"))]
+     web_client: Mutex<Option<Client>>,
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ #[derive(Default)]
+ struct BackendState {
+     sync: SyncState,
+@@ -85,15 +105,20 @@ impl Backend {
+             col: Mutex::new(None),
+             tr,
+             server,
++            #[cfg(not(target_os = "emscripten"))]
+             sync_abort: Mutex::new(None),
+             progress_state: Arc::new(Mutex::new(ProgressState {
+                 want_abort: false,
+                 last_progress: None,
+             })),
++            #[cfg(not(target_os = "emscripten"))]
+             runtime: OnceLock::new(),
++            #[cfg(not(target_os = "emscripten"))]
+             state: Mutex::new(BackendState::default()),
+             backup_task: Mutex::new(None),
++            #[cfg(not(target_os = "emscripten"))]
+             media_sync_task: Mutex::new(None),
++            #[cfg(not(target_os = "emscripten"))]
+             web_client: Mutex::new(None),
+         }))
+     }
+@@ -127,6 +152,7 @@ impl Backend {
+         )
+     }
+ 
++    #[cfg(not(target_os = "emscripten"))]
+     fn runtime_handle(&self) -> runtime::Handle {
+         self.runtime
+             .get_or_init(|| {
+@@ -173,6 +199,7 @@ impl Backend {
+         Err(AnkiError::InvalidCertificateFormat)
+     }
+ 
++    #[cfg(not(target_os = "emscripten"))]
+     fn web_client(&self) -> Client {
+         // currently limited to http1, as nginx doesn't support http2 proxies
+         let mut web_client = self.web_client.lock().unwrap();
+diff --git a/rslib/src/backend/offline.rs b/rslib/src/backend/offline.rs
+new file mode 100644
+index 0000000..07ab0a9
+--- /dev/null
++++ b/rslib/src/backend/offline.rs
+@@ -0,0 +1,123 @@
++// Copyright: Anki Software, LLC and contributors
++// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
++
++//! Anki Pocket (wasm32-unknown-emscripten) has no network stack. The network
++//! and sync services keep their method slots, and each method returns a
++//! "not supported" error instead.
++
++use anki_proto::ankiweb::CheckForUpdateRequest;
++use anki_proto::ankiweb::CheckForUpdateResponse;
++use anki_proto::ankiweb::GetAddonInfoRequest;
++use anki_proto::ankiweb::GetAddonInfoResponse;
++use anki_proto::github::GithubRelease;
++use anki_proto::github::LatestReleaseRequest;
++use anki_proto::media::AddMediaFromUrlRequest;
++use anki_proto::media::AddMediaFromUrlResponse;
++use anki_proto::sync::MediaSyncStatusResponse;
++
++use super::Backend;
++use crate::prelude::*;
++
++fn not_supported<T>() -> Result<T> {
++    invalid_input!("not supported in Anki Pocket")
++}
++
++impl Backend {
++    /// No media sync runs in this build, so there is nothing to wait for.
++    pub(super) fn abort_media_sync_and_wait(&self) {}
++}
++
++impl crate::services::BackendSyncService for Backend {
++    fn sync_media(&self, _input: anki_proto::sync::SyncAuth) -> Result<()> {
++        not_supported()
++    }
++
++    fn media_sync_status(&self) -> Result<MediaSyncStatusResponse> {
++        not_supported()
++    }
++
++    fn abort_sync(&self) -> Result<()> {
++        not_supported()
++    }
++
++    fn abort_media_sync(&self) -> Result<()> {
++        not_supported()
++    }
++
++    fn sync_login(
++        &self,
++        _input: anki_proto::sync::SyncLoginRequest,
++    ) -> Result<anki_proto::sync::SyncAuth> {
++        not_supported()
++    }
++
++    fn sync_status(
++        &self,
++        _input: anki_proto::sync::SyncAuth,
++    ) -> Result<anki_proto::sync::SyncStatusResponse> {
++        not_supported()
++    }
++
++    fn sync_collection(
++        &self,
++        _input: anki_proto::sync::SyncCollectionRequest,
++    ) -> Result<anki_proto::sync::SyncCollectionResponse> {
++        not_supported()
++    }
++
++    fn full_upload_or_download(
++        &self,
++        _input: anki_proto::sync::FullUploadOrDownloadRequest,
++    ) -> Result<()> {
++        not_supported()
++    }
++
++    fn set_custom_certificate(
++        &self,
++        _input: anki_proto::generic::String,
++    ) -> Result<anki_proto::generic::Bool> {
++        not_supported()
++    }
++}
++
++impl crate::services::BackendAnkiwebService for Backend {
++    fn get_addon_info(&self, _input: GetAddonInfoRequest) -> Result<GetAddonInfoResponse> {
++        not_supported()
++    }
++
++    fn check_for_update(&self, _input: CheckForUpdateRequest) -> Result<CheckForUpdateResponse> {
++        not_supported()
++    }
++}
++
++impl crate::services::BackendGithubService for Backend {
++    fn get_latest_release(&self, _input: LatestReleaseRequest) -> Result<GithubRelease> {
++        not_supported()
++    }
++
++    fn download_release(&self, _release: GithubRelease) -> Result<anki_proto::generic::String> {
++        not_supported()
++    }
++}
++
++impl crate::services::BackendAnkiHubService for Backend {
++    fn ankihub_login(
++        &self,
++        _input: anki_proto::ankihub::LoginRequest,
++    ) -> Result<anki_proto::ankihub::LoginResponse> {
++        not_supported()
++    }
++
++    fn ankihub_logout(&self, _input: anki_proto::ankihub::LogoutRequest) -> Result<()> {
++        not_supported()
++    }
++}
++
++impl crate::services::BackendMediaService for Backend {
++    fn add_media_from_url(
++        &self,
++        _input: AddMediaFromUrlRequest,
++    ) -> Result<AddMediaFromUrlResponse> {
++        not_supported()
++    }
++}
+diff --git a/rslib/src/error/network.rs b/rslib/src/error/network.rs
+index 2df2da1..8a1bfc6 100644
+--- a/rslib/src/error/network.rs
++++ b/rslib/src/error/network.rs
+@@ -2,11 +2,13 @@
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
+ use anki_i18n::I18n;
++#[cfg(not(target_os = "emscripten"))]
+ use reqwest::StatusCode;
+ use snafu::Snafu;
+ 
+ use super::AnkiError;
+ use crate::sync::collection::sanity::SanityCheckCounts;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::error::HttpError;
+ 
+ #[derive(Debug, PartialEq, Eq, Snafu)]
+@@ -65,6 +67,7 @@ impl AnkiError {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ impl From<&reqwest::Error> for AnkiError {
+     fn from(err: &reqwest::Error) -> Self {
+         let url = err.url().map(|url| url.as_str()).unwrap_or("");
+@@ -87,12 +90,14 @@ impl From<&reqwest::Error> for AnkiError {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ impl From<reqwest::Error> for AnkiError {
+     fn from(err: reqwest::Error) -> Self {
+         (&err).into()
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ fn error_for_status_code(info: String, code: StatusCode) -> AnkiError {
+     use reqwest::StatusCode as S;
+     match code {
+@@ -143,6 +148,7 @@ fn error_for_status_code(info: String, code: StatusCode) -> AnkiError {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ fn guess_reqwest_error(mut info: String) -> AnkiError {
+     if info.contains("dns error: cancelled") {
+         return AnkiError::Interrupted;
+@@ -215,6 +221,7 @@ impl NetworkError {
+ 
+ // This needs rethinking; we should be attaching error context as errors are
+ // encountered instead of trying to determine the problem later.
++#[cfg(not(target_os = "emscripten"))]
+ impl From<HttpError> for AnkiError {
+     fn from(err: HttpError) -> Self {
+         if let Some(reqwest_error) = err
+diff --git a/rslib/src/lib.rs b/rslib/src/lib.rs
+index 1c7eca1..7ee2fa5 100644
+--- a/rslib/src/lib.rs
++++ b/rslib/src/lib.rs
+@@ -2,9 +2,13 @@
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
+ #![deny(unused_must_use)]
++// Anki Pocket (emscripten) leaves out sync and network code; the helpers only
++// they call are unused there.
++#![cfg_attr(target_os = "emscripten", allow(dead_code))]
+ 
+ pub mod adding;
+ pub(crate) mod ankidroid;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod ankihub;
+ pub mod backend;
+ pub mod browser_table;
+@@ -16,6 +20,7 @@ pub mod config;
+ pub mod dbcheck;
+ pub mod deckconfig;
+ pub mod decks;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod editor;
+ pub mod error;
+ pub mod findreplace;
+diff --git a/rslib/src/media/mod.rs b/rslib/src/media/mod.rs
+index f4a89ce..f743f30 100644
+--- a/rslib/src/media/mod.rs
++++ b/rslib/src/media/mod.rs
+@@ -10,6 +10,7 @@ use std::path::Path;
+ use std::path::PathBuf;
+ 
+ use anki_io::create_dir_all;
++#[cfg(not(target_os = "emscripten"))]
+ use reqwest::Client;
+ 
+ use crate::media::files::add_data_to_folder_uniquely;
+@@ -17,14 +18,19 @@ use crate::media::files::mtime_as_i64;
+ use crate::media::files::remove_files;
+ use crate::media::files::sha1_of_data;
+ use crate::prelude::*;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::progress::ThrottlingProgressHandler;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::http_client::HttpSyncClient;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::login::SyncAuth;
+ use crate::sync::media::database::client::changetracker::ChangeTracker;
+ pub use crate::sync::media::database::client::Checksums;
+ use crate::sync::media::database::client::MediaDatabase;
+ use crate::sync::media::database::client::MediaEntry;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::media::progress::MediaSyncProgress;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::media::syncer::MediaSyncer;
+ 
+ pub type Sha1Hash = [u8; 20];
+@@ -142,6 +148,7 @@ impl MediaManager {
+     }
+ 
+     /// Sync media.
++    #[cfg(not(target_os = "emscripten"))]
+     pub async fn sync_media(
+         self,
+         progress: ThrottlingProgressHandler<MediaSyncProgress>,
+diff --git a/rslib/src/sync/collection/graves.rs b/rslib/src/sync/collection/graves.rs
+index 19a64a7..470abdb 100644
+--- a/rslib/src/sync/collection/graves.rs
++++ b/rslib/src/sync/collection/graves.rs
+@@ -5,7 +5,9 @@ use serde::Deserialize;
+ use serde::Serialize;
+ 
+ use crate::prelude::*;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::chunks::CHUNK_SIZE;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::start::ServerSyncState;
+ 
+ #[derive(Serialize, Deserialize, Debug, Default, Clone)]
+@@ -20,6 +22,7 @@ pub struct Graves {
+     pub(crate) notes: Vec<NoteId>,
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ impl Graves {
+     pub(in crate::sync) fn take_chunk(&mut self) -> Option<Graves> {
+         let mut limit = CHUNK_SIZE;
+@@ -62,6 +65,7 @@ impl Collection {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub fn server_apply_graves(
+     req: ApplyGravesRequest,
+     col: &mut Collection,
+diff --git a/rslib/src/sync/collection/mod.rs b/rslib/src/sync/collection/mod.rs
+index 8b1f97b..33ee1b3 100644
+--- a/rslib/src/sync/collection/mod.rs
++++ b/rslib/src/sync/collection/mod.rs
+@@ -1,17 +1,27 @@
+ // Copyright: Anki Software, LLC and contributors
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub mod changes;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod chunks;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod download;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod finish;
+ pub mod graves;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod meta;
+ pub mod normal;
+ pub mod progress;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod protocol;
+ pub mod sanity;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod start;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod status;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod tests;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod upload;
+diff --git a/rslib/src/sync/collection/normal.rs b/rslib/src/sync/collection/normal.rs
+index e58c4aa..4b9ebb4 100644
+--- a/rslib/src/sync/collection/normal.rs
++++ b/rslib/src/sync/collection/normal.rs
+@@ -1,24 +1,39 @@
+ // Copyright: Anki Software, LLC and contributors
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use reqwest::Client;
++#[cfg(not(target_os = "emscripten"))]
+ use tracing::debug;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use crate::collection::Collection;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::AnkiError;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::SyncError;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::SyncErrorKind;
+ use crate::prelude::Usn;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::progress::ThrottlingProgressHandler;
+ use crate::sync::collection::progress::SyncStage;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::protocol::EmptyInput;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::protocol::SyncProtocol;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::status::online_sync_status_check;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::http_client::HttpSyncClient;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::login::SyncAuth;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::request::MAXIMUM_SYNC_PAYLOAD_BYTES_UNCOMPRESSED;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub struct NormalSyncer<'a> {
+     pub(in crate::sync) col: &'a mut Collection,
+     pub(in crate::sync) server: HttpSyncClient,
+@@ -57,6 +72,7 @@ pub struct ClientSyncState {
+     pub(in crate::sync) server_media_usn: Usn,
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ impl NormalSyncer<'_> {
+     pub fn new(col: &mut Collection, server: HttpSyncClient) -> NormalSyncer<'_> {
+         NormalSyncer {
+@@ -165,6 +181,7 @@ impl From<ClientSyncState> for SyncOutput {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ impl Collection {
+     pub async fn normal_sync(
+         &mut self,
+diff --git a/rslib/src/sync/collection/progress.rs b/rslib/src/sync/collection/progress.rs
+index 9c38edd..56f0bf3 100644
+--- a/rslib/src/sync/collection/progress.rs
++++ b/rslib/src/sync/collection/progress.rs
+@@ -1,12 +1,18 @@
+ // Copyright: Anki Software, LLC and contributors
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use reqwest::Client;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::protocol::EmptyInput;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::protocol::SyncProtocol;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::http_client::HttpSyncClient;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::login::SyncAuth;
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+@@ -23,6 +29,7 @@ pub struct FullSyncProgress {
+     pub total_bytes: usize,
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub async fn sync_abort(auth: SyncAuth, client: Client) -> error::Result<()> {
+     HttpSyncClient::new(auth, client)
+         .abort(EmptyInput::request())
+diff --git a/rslib/src/sync/collection/sanity.rs b/rslib/src/sync/collection/sanity.rs
+index c75c913..9dacd14 100644
+--- a/rslib/src/sync/collection/sanity.rs
++++ b/rslib/src/sync/collection/sanity.rs
+@@ -4,14 +4,21 @@
+ use serde::Deserialize;
+ use serde::Serialize;
+ use serde_tuple::Serialize_tuple;
++#[cfg(not(target_os = "emscripten"))]
+ use tracing::debug;
++#[cfg(not(target_os = "emscripten"))]
+ use tracing::info;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::SyncErrorKind;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::prelude::*;
+ use crate::serde::default_on_invalid;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::normal::NormalSyncer;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::collection::protocol::SyncProtocol;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::sync::request::IntoSyncRequest;
+ 
+ #[derive(Serialize, Deserialize, Debug)]
+@@ -50,6 +57,7 @@ pub struct SanityCheckDueCounts {
+     pub review: u32,
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ impl NormalSyncer<'_> {
+     /// Caller should force full sync after rolling back.
+     pub(in crate::sync) async fn sanity_check(&mut self) -> Result<()> {
+@@ -82,6 +90,7 @@ impl NormalSyncer<'_> {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub fn server_sanity_check(
+     SanityCheckRequest { mut client }: SanityCheckRequest,
+     col: &mut Collection,
+diff --git a/rslib/src/sync/media/database/mod.rs b/rslib/src/sync/media/database/mod.rs
+index da599ca..4a1c85a 100644
+--- a/rslib/src/sync/media/database/mod.rs
++++ b/rslib/src/sync/media/database/mod.rs
+@@ -2,4 +2,5 @@
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
+ pub mod client;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod server;
+diff --git a/rslib/src/sync/media/mod.rs b/rslib/src/sync/media/mod.rs
+index 9f6471c..6b20044 100644
+--- a/rslib/src/sync/media/mod.rs
++++ b/rslib/src/sync/media/mod.rs
+@@ -6,9 +6,12 @@ pub mod changes;
+ pub mod database;
+ pub mod download;
+ pub mod progress;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod protocol;
+ pub mod sanity;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod syncer;
++#[cfg(not(target_os = "emscripten"))]
+ mod tests;
+ pub mod upload;
+ pub mod zip;
+diff --git a/rslib/src/sync/mod.rs b/rslib/src/sync/mod.rs
+index 13df6b3..54c620f 100644
+--- a/rslib/src/sync/mod.rs
++++ b/rslib/src/sync/mod.rs
+@@ -1,12 +1,21 @@
+ // Copyright: Anki Software, LLC and contributors
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
++// The emscripten build (Anki Pocket) has no network: only the sync data types
++// that the rest of rslib uses are compiled there.
+ pub mod collection;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod error;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod http_client;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod http_server;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod login;
+ pub mod media;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod request;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod response;
++#[cfg(not(target_os = "emscripten"))]
+ pub mod version;
+diff --git a/rslib/src/updates.rs b/rslib/src/updates.rs
+index 5d3cf42..072facd 100644
+--- a/rslib/src/updates.rs
++++ b/rslib/src/updates.rs
+@@ -1,20 +1,33 @@
+ // Copyright: Anki Software, LLC and contributors
+ // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use std::path::PathBuf;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use anki_io::create_dir_all;
++#[cfg(not(target_os = "emscripten"))]
+ use anki_io::remove_file;
++#[cfg(not(target_os = "emscripten"))]
+ use futures::StreamExt;
++#[cfg(not(target_os = "emscripten"))]
+ use sha2::Digest;
++#[cfg(not(target_os = "emscripten"))]
+ use tokio::io::AsyncWriteExt;
+ 
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::AnkiError;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::NetworkError;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::NetworkErrorKind;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::OrInvalid;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::error::Result;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::progress::ThrottlingProgressHandler;
++#[cfg(not(target_os = "emscripten"))]
+ use crate::version::version;
+ 
+ #[derive(Debug, Copy, Clone, Default)]
+@@ -23,6 +36,7 @@ pub struct DownloadUpdateProgress {
+     pub total_bytes: usize,
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub fn updates_dir() -> Result<PathBuf> {
+     let dir = dirs::data_local_dir()
+         .or_invalid("Unable to determine data_dir")?
+@@ -35,16 +49,19 @@ pub fn updates_dir() -> Result<PathBuf> {
+     Ok(dir)
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub fn release_path(filename: &str) -> Result<PathBuf> {
+     let dir = updates_dir()?;
+ 
+     Ok(dir.join(filename))
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub fn user_agent() -> String {
+     format!("Anki {}", version())
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub fn reqwest_error_to_anki_error(err: reqwest::Error) -> AnkiError {
+     let info = err.to_string();
+     if err.is_timeout() {
+@@ -64,6 +81,7 @@ pub fn reqwest_error_to_anki_error(err: reqwest::Error) -> AnkiError {
+     }
+ }
+ 
++#[cfg(not(target_os = "emscripten"))]
+ pub async fn download_file(
+     client: &reqwest::Client,
+     progress: &mut ThrottlingProgressHandler<DownloadUpdateProgress>,
