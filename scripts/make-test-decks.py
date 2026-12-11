@@ -15,7 +15,7 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3 of those due again today, 2 due in days; 3 still new. The deck's options
     "Pocket Progress" allow 2 new cards a day. Imported with its progress and options
     it shows 2 new, 0 learning, 3 due; without them, 8 new.
-- links.apkg: deck "Pocket Links", 7 Basic notes whose cards try to leave the app (the
+- links.apkg: deck "Pocket Links", 10 Basic notes whose cards try to leave the app (the
   card frame must stay on the card), new in this order:
     1. a link: `Source: <a href="https://example.com/source">example.com</a>`
     2. `Refresh card<meta http-equiv="refresh" content="0;url=https://example.com/refresh">`
@@ -27,6 +27,10 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
        is retargeted to the <use>, not the <a>)
     7. `Checkbox card <input type="checkbox" id="tick"><label for="tick">Tick</label>`:
        a form control of the card keeps working
+    8-10. SVG links reached through a <use> of a <use> (or of a <g> holding a <use>),
+       inside a form control whose own click default the card needs: `Nested use card`
+       (in <details open><summary>), `Group use card` (in <button>), `Label use card`
+       (in <label>). The click lands on the outer <use>; the frame must still not navigate
 - features.apkg: deck "Pocket Features", 4 Basic notes for the study screen, new in
   this order (front / back):
     1. Arabic: "ما هي الرئة؟" / "الرئة تنقل الأكسجين إلى الدم."
@@ -100,6 +104,24 @@ LINKS_NOTES = [
         "Use answer",
     ),
     ('Checkbox card <input type="checkbox" id="tick"><label for="tick">Tick</label>', "Checkbox answer"),
+    (
+        'Nested use card<details open><summary><svg width="200" height="100"><defs>'
+        '<a id="nl" href="https://example.com/nested"><rect width="200" height="100" fill="teal"/></a>'
+        '<use id="nu" href="#nl"/></defs><use href="#nu"/></svg></summary></details>',
+        "Nested use answer",
+    ),
+    (
+        'Group use card<button><svg width="200" height="100"><defs>'
+        '<a id="gl" href="https://example.com/group"><rect width="200" height="100" fill="teal"/></a>'
+        '<g id="gg"><use href="#gl"/></g></defs><use href="#gg"/></svg></button>',
+        "Group use answer",
+    ),
+    (
+        'Label use card<label><svg width="200" height="100"><defs>'
+        '<a id="ll" href="https://example.com/label"><rect width="200" height="100" fill="teal"/></a>'
+        '<use id="lu" href="#ll"/></defs><use href="#lu"/></svg></label>',
+        "Label use answer",
+    ),
 ]
 
 FEATURES = "Pocket Features"

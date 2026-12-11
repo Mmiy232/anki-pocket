@@ -38,7 +38,8 @@
   /**
    * Elements whose own click default the card needs (a checkbox ticks, a <details> opens,
    * a player's controls work). None of them navigates: the frame has no allow-forms, so
-   * no form is sent.
+   * no form is sent. Their default runs only for a click that went through no link and
+   * nothing that may hide one (see `clicked`).
    */
   const OWN_DEFAULT = new Set(["input", "select", "textarea", "button", "label", "summary", "details", "audio", "video"]);
 
@@ -70,17 +71,26 @@
 
   /**
    * What a click went through: the link it is on (an <a>/<area> with an href, also one
-   * copied by a <use>), whether it went through a link at all (a <use> copying several
-   * links is one, though which was clicked is unknown), and whether it is on an element
-   * whose default the card needs.
+   * copied directly by a <use>), whether it went through a link at all (a <use> copying
+   * several links is one, though which was clicked is unknown), and whether its default
+   * may run.
+   *
+   * The default may run only on an element whose default the card needs, and only when
+   * the click went through no <a>, <area> or <use> and no element outside HTML (SVG,
+   * MathML): those may carry a link, also one copied from elsewhere (a <use> of a <use>,
+   * of a <g> holding one...). Whether they do is not worked out: their default never runs.
    */
   function clicked(event) {
     let link = null;
     let linkLike = false;
     let ownDefault = false;
+    let mayHideLink = false;
     for (const node of event.composedPath()) {
       if (!(node instanceof Element)) {
         continue;
+      }
+      if (node.namespaceURI !== HTML || isAnchor(node) || node.localName === "use") {
+        mayHideLink = true;
       }
       if (isAnchor(node)) {
         linkLike = linkLike || hrefOf(node) !== null;
@@ -93,19 +103,19 @@
         ownDefault = true;
       }
     }
-    return { link, linkLike, ownDefault };
+    return { link, linkLike, keepDefault: ownDefault && !mayHideLink };
   }
 
   // No click navigates this frame (it would leave the card, and reach the network). Every
-  // click's default is cancelled, except on an element whose default the card needs and
-  // that is not inside a link. A link within the card is scrolled to here, any other the
-  // app opens outside. Listeners on window, capture phase, registered before the card's
-  // own scripts: they run first.
+  // click's default is cancelled, except on an element whose default the card needs, when
+  // the click went through nothing that may hold a link (see `clicked`). A link within the
+  // card is scrolled to here, any other the app opens outside. Listeners on window,
+  // capture phase, registered before the card's own scripts: they run first.
   addEventListener(
     "click",
     (event) => {
-      const { link, linkLike, ownDefault } = clicked(event);
-      if (linkLike || !ownDefault) {
+      const { link, linkLike, keepDefault } = clicked(event);
+      if (!keepDefault) {
         event.preventDefault();
       }
       if (link) {
@@ -138,8 +148,7 @@
   addEventListener(
     "auxclick",
     (event) => {
-      const { linkLike, ownDefault } = clicked(event);
-      if (linkLike || !ownDefault) {
+      if (!clicked(event).keepDefault) {
         event.preventDefault();
       }
     },

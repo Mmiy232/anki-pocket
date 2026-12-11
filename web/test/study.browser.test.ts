@@ -6,7 +6,9 @@
 // `café &amp; crème.png`); nested.apkg has "Pocket Nested::Later" with nothing due;
 // links.apkg = "Pocket Links": a card with a link, two with a <meta> refresh, one with a
 // <base href> to another site and an in-card "#x" link, one with an <a> without href, one
-// with an SVG link reached only through a <use> instance, one with a checkbox and its label.
+// with an SVG link reached only through a <use> instance, one with a checkbox and its label,
+// then three SVG links reached through a <use> of a <use> (or of a <g> holding one) inside a
+// <summary>, a <button> and a <label>.
 // Each test gets a fresh browser context, so the collection starts empty.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -395,6 +397,23 @@ test("links and refreshes in a card stay on the card", async ({ page }) => {
 
   await expectCard(page, "Checkbox card");
   await answerWith(page, "Easy");
+
+  // Links behind a <use> of a <use> (or of a <g> holding one) inside a <summary>, a
+  // <button> and a <label>: neither button opens them, and the frame keeps its page.
+  for (const text of ["Nested use card", "Group use card", "Label use card"]) {
+    await expectCard(page, text);
+    await card(page)
+      .locator("body")
+      .evaluate(() => ((window as unknown as { mark: number }).mark = 1));
+    const use = card(page).locator("svg > use");
+    await use.click();
+    await use.click({ button: "middle" });
+    await page.waitForTimeout(1_000);
+    expect(await card(page).locator("body").evaluate(() => (window as unknown as { mark?: number }).mark)).toBe(1);
+    await expectCard(page, text);
+    await expect(showAnswer(page)).toBeVisible();
+    await answerWith(page, "Easy");
+  }
 
   await expect(page.getByText(CONGRATS)).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
