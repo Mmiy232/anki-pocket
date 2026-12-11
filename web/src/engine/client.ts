@@ -125,7 +125,30 @@ export async function call(
   input: Uint8Array = new Uint8Array(),
   options: CallOptions = {},
 ): Promise<Uint8Array> {
-  return send({ id: nextId++, method, input }, options.timeoutMs);
+  try {
+    return await send({ id: nextId++, method, input }, options.timeoutMs);
+  } catch (e) {
+    if (e instanceof EngineError) {
+      for (const listener of callErrorListeners) {
+        try {
+          listener(e, method);
+        } catch (failure) {
+          console.error("call error listener failed:", failure);
+        }
+      }
+    }
+    throw e;
+  }
+}
+
+/** Gets every EngineError a `call` rejects with (session.ts restarts an aborted engine from it). */
+export type CallErrorListener = (error: EngineError, method: string) => void;
+const callErrorListeners = new Set<CallErrorListener>();
+
+/** Adds a listener for failed calls; returns a function that removes it. */
+export function onCallError(listener: CallErrorListener): () => void {
+  callErrorListeners.add(listener);
+  return () => callErrorListeners.delete(listener);
 }
 
 async function send(req: EngineRequest, timeoutMs?: number): Promise<Uint8Array> {

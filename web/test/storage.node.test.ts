@@ -108,7 +108,10 @@ describe("import folder clean-up on open (node)", () => {
     );
     await openEngine({ transport: engine.transport, enginePath: ENGINE });
     await openCollection();
-    const importing = importPackage(new File([new Uint8Array(1000)], "deck.apkg"), () => {});
+    // 1000 bytes that start like a zip (importPackage refuses anything else).
+    const bytes = new Uint8Array(1000);
+    bytes.set([0x50, 0x4b, 0x03, 0x04]);
+    const importing = importPackage(new File([bytes], "deck.apkg"), () => {});
     while (!releaseWrite) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }

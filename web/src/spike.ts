@@ -8,6 +8,7 @@ import { importPackage, type ImportProgress } from "./engine/importer";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, MEMORY } from "./engine/ops";
 import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
+import { restartEngine, startSession as startEngineSession, type SessionOptions, type SessionState } from "./engine/session";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
 import { GetRetentionWorkloadRequest, GetRetentionWorkloadResponse } from "./engine/proto/anki/deck_config_pb";
 import { DeckId, DeckNames, GetDeckNamesRequest } from "./engine/proto/anki/decks_pb";
@@ -339,6 +340,25 @@ async function reviewCounts(deckId: string) {
   return deckCounts(BigInt(deckId));
 }
 
+/** Retries the last `startSession()` needed (its open failed with a busy or slow engine). */
+let retries = 0;
+
+/** Takes the engine for this page and opens the collection (see engine/session.ts). */
+function startSession(options: Omit<SessionOptions, "onRetry" | "locks" | "engine"> = {}): Promise<SessionState> {
+  retries = 0;
+  return startEngineSession({
+    ...options,
+    onRetry: (attempt, error) => {
+      retries = attempt;
+      log.textContent += `engine open retry ${attempt}: ${error.message}\n`;
+    },
+  });
+}
+
+function sessionRetries(): number {
+  return retries;
+}
+
 /** Terminates the engine Worker without closing the collection (like iOS killing the app). */
 function kill(): void {
   closeEngine();
@@ -370,6 +390,9 @@ const spike = {
   exportCollection,
   fileOp,
   kill,
+  startSession,
+  sessionRetries,
+  restartEngine,
 };
 export type Spike = typeof spike;
 declare global {

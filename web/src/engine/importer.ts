@@ -41,8 +41,9 @@ export interface ImportResult {
 
 /**
  * Imports an .apkg with Anki's default options (opening the collection first if
- * needed). Rejects with EngineError if the engine cannot import it; the collection is
- * then unchanged (rslib imports in one transaction).
+ * needed). Rejects with NotAnkiPackageError, before copying anything, if the file is
+ * not a zip; with EngineError if the engine cannot import it. Either way the collection
+ * is unchanged (rslib imports in one transaction).
  */
 export function importPackage(
   file: File,
@@ -65,11 +66,32 @@ export function importPackage(
 /** The last queued import (always resolved, whatever its outcome). */
 let queue: Promise<void> = Promise.resolve();
 
+/** The picked file is not a zip, so it cannot be an .apkg or .colpkg (both are zips). */
+export class NotAnkiPackageError extends Error {
+  constructor() {
+    super("This file is not an Anki deck (.apkg or .colpkg).");
+    this.name = "NotAnkiPackageError";
+  }
+}
+
+/** First bytes of every zip file (a local file header): "PK\x03\x04". */
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+
+/** Throws NotAnkiPackageError unless `file` starts like a zip. Reads 4 bytes. */
+async function checkIsZip(file: File): Promise<void> {
+  const head = new Uint8Array(await file.slice(0, ZIP_MAGIC.length).arrayBuffer());
+  if (head.length < ZIP_MAGIC.length || ZIP_MAGIC.some((b, i) => head[i] !== b)) {
+    throw new NotAnkiPackageError();
+  }
+}
+
 async function importNow(
   file: File,
   onProgress: (p: ImportProgress) => void,
   onDiag?: (json: string) => void,
 ): Promise<ImportResult> {
+  // Before anything is copied (or the collection even opened): a wrong file changes nothing.
+  await checkIsZip(file);
   await openCollection();
   const path = `${IMPORT_DIR}/${safeFileName(file.name)}`;
   try {
