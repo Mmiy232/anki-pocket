@@ -456,6 +456,21 @@ button("kill", () => {
   engineUp = false;
   kill();
 });
+/** One line about a picked file: name, type, size, first 4 bytes (a zip: 50 4b 03 04), EOCD (50 4b 05 06) in its last 64 KiB. */
+async function describePicked(file: File): Promise<string> {
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(" ");
+  try {
+    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 65557)).arrayBuffer());
+    let eocd = false;
+    for (let i = tail.length - 22; i >= 0 && !eocd; i--) {
+      eocd = tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 5 && tail[i + 3] === 6;
+    }
+    return `name=${file.name} type=${file.type || "(none)"} size=${file.size} bytes, head=${hex(head) || "(none)"}, tail ${tail.length} bytes read, EOCD=${eocd}`;
+  } catch (e) {
+    return `name=${file.name} type=${file.type || "(none)"} size=${file.size} bytes, could not read it: ${describeError(e)}`;
+  }
+}
 button("import", async () => {
   const file = (document.getElementById("apkg") as HTMLInputElement).files?.[0];
   if (!file) {
@@ -463,9 +478,24 @@ button("import", async () => {
   }
   await ensureOpen();
   importState.textContent = "importing...";
-  const result = await importPackage(file, (p) => {
-    importState.textContent = `${p.phase} ${Math.round((100 * p.done) / Math.max(1, p.total))}%`;
-  });
+  const picked = await describePicked(file);
+  log.textContent += `picked: ${picked}\n`;
+  importState.textContent = `picked: ${picked}`;
+  if (file.size === 0) {
+    throw new Error("the picked file is empty (0 bytes) \u2014 iOS gave no data");
+  }
+  const result = await importPackage(
+    file,
+    (p) => {
+      importState.textContent =
+        p.phase === "copy"
+          ? `picked: ${picked}\ncopy ${p.done} / ${p.total} bytes, ${p.chunks ?? 0} chunks`
+          : `${p.phase} ${Math.round((100 * p.done) / Math.max(1, p.total))}%`;
+    },
+    (json) => {
+      log.textContent += `diag: ${json}\n`;
+    },
+  );
   importState.textContent = `done: ${result.notesAdded} added, ${result.notesUpdated} updated`;
   await refreshDecks();
 });

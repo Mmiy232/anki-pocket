@@ -27,6 +27,15 @@ export const FILE_END = "$fileEnd";
 /** Removes a file in /anki/import (input = UTF-8 path; others are refused). A missing file is not an error. */
 export const FILE_REMOVE = "$fileRemove";
 
+/**
+ * Debug (import diagnostics): input = UTF-8 path in /anki/import (same allow-list as
+ * the other `$file*` ops); output = UTF-8 JSON with the file's size and first 4 bytes
+ * and whether its last 22..65557 bytes hold the zip end signature 50 4b 05 06, as seen
+ * through OPFS (`opfs`) and through WASMFS (`wasmfs`, the layer rslib reads). Reads
+ * only a few bytes and one small tail; changes nothing.
+ */
+export const FILE_STAT = "$fileStat";
+
 /** Debug: output = UTF-8 JSON `{"wasmBytes": n}`, the engine's current WebAssembly memory size. */
 export const MEMORY = "$memory";
 

@@ -82,6 +82,28 @@ test("imports small deck", async ({ page }) => {
   expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual([]);
 });
 
+test("import button shows picked-file info, copy progress and the diag line", async ({ page }) => {
+  await load(page);
+  await page.setInputFiles("#apkg", SMALL);
+  await page.click("#import");
+  await expect(page.locator("#import-state")).toContainText("done: 20 added");
+  const log = await page.locator("#log").textContent();
+  const size = statSync(SMALL).size;
+  expect(log).toContain(`picked: name=small.apkg`);
+  expect(log).toContain(`size=${size} bytes, head=50 4b 03 04`);
+  expect(log).toContain("EOCD=true");
+  const line = log!.split("\n").find((l) => l.startsWith("diag: "));
+  expect(line).toBeDefined();
+  const diag = JSON.parse(line!.slice("diag: ".length));
+  console.log(line);
+  for (const layer of [diag.opfs, diag.wasmfs]) {
+    expect(layer.error).toBeUndefined();
+    expect(layer.size).toBe(size);
+    expect(layer.head).toBe("50 4b 03 04");
+    expect(layer.tailEocd).toBe(true);
+  }
+});
+
 test("reimport adds no duplicates", async ({ page }) => {
   await load(page);
   const first = await importFile(page, SMALL);
@@ -183,6 +205,7 @@ test("worker file ops cannot touch the collection or its media", async ({ page }
       ["$fileBegin", "/anki/collection.anki2"],
       ["$fileBegin", "/anki/collection.media/قلب.jpg"],
       ["$fileBegin", "/anki/import/../collection.anki2"],
+      ["$fileStat", "/anki/collection.anki2"],
       ["$fileRemove", "/anki/collection.anki2"],
       ["$fileRemove", "/anki/collection.media.db2"],
       ["$fileRemove", "/anki/collection.media/قلب.jpg"],

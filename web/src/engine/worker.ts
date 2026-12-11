@@ -5,7 +5,7 @@
 
 import { BackendError } from "./proto/anki/backend_pb";
 import methods from "./methods.json";
-import { DIR_CLEAR, FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE, MEMORY, MOUNT_OPFS, OPEN, READ_MEDIA } from "./ops";
+import { DIR_CLEAR, FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_STAT, FILE_WRITE, MEMORY, MOUNT_OPFS, OPEN, READ_MEDIA } from "./ops";
 
 export { MOUNT_OPFS, OPEN } from "./ops";
 
@@ -28,7 +28,13 @@ export interface EngineModule {
   /** The live WebAssembly.Memory (exported by the engine build). */
   wasmMemory: { readonly buffer: ArrayBufferLike };
   /** Emscripten's WASMFS JS API (only the part we use). `unlink` returns 0 or -errno. */
-  FS: { unlink(path: string): number };
+  FS: {
+    unlink(path: string): number;
+    stat(path: string): { size: number };
+    open(path: string, flags: string): { fd: number };
+    read(stream: { fd: number }, buffer: Uint8Array, offset: number, length: number, position: number): number;
+    close(stream: { fd: number }): void;
+  };
 }
 
 // Besides backend methods (by name, see methods.json) the worker has its own ops,
@@ -81,6 +87,8 @@ export class EngineHandler {
           return this.fileWrite(req.id, req.input ?? new Uint8Array());
         case FILE_END:
           return this.fileEnd(req.id);
+        case FILE_STAT:
+          return await this.fileStat(req.id, importFilePath(req.input));
         case FILE_REMOVE:
           return await this.fileRemove(req.id, importFilePath(req.input));
         case MEMORY:
@@ -202,6 +210,41 @@ export class EngineHandler {
       access.close();
     }
     return { id, ok: true, output: new Uint8Array() };
+  }
+
+  /**
+   * Debug: what OPFS and WASMFS each see of `path` (see FILE_STAT). Each layer's failure
+   * is reported in its own entry instead of failing the op.
+   */
+  private async fileStat(id: number, path: string): Promise<EngineResponse> {
+    const m = this.mountedModule();
+    const out: Record<string, unknown> = { path };
+    try {
+      const file = await (await opfsFile(path, false)).getFile();
+      out.opfs = await describeBytes(file.size, async (at, n) => new Uint8Array(await file.slice(at, at + n).arrayBuffer()));
+    } catch (e) {
+      out.opfs = { error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+    }
+    let stream: { fd: number } | undefined;
+    try {
+      const size = m.FS.stat(path).size;
+      stream = m.FS.open(path, "r");
+      const s = stream;
+      out.wasmfs = await describeBytes(size, async (at, n) => {
+        const buf = new Uint8Array(n);
+        const got = m.FS.read(s, buf, 0, n, at);
+        return buf.subarray(0, got);
+      });
+    } catch (e) {
+      out.wasmfs = { error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+    } finally {
+      try {
+        if (stream) m.FS.close(stream);
+      } catch {
+        // the diagnostic must not fail because closing did
+      }
+    }
+    return { id, ok: true, output: new TextEncoder().encode(JSON.stringify(out)) };
   }
 
   /**
@@ -354,6 +397,25 @@ function importDirPath(input: Uint8Array | undefined): string {
     throw new Error(`only ${IMPORT_DIR} can be cleared: ${JSON.stringify(path)}`);
   }
   return path;
+}
+
+/** Size, first 4 bytes (hex) and zip-EOCD presence in the last 22..65557 bytes, via `read(at, n)`. */
+async function describeBytes(
+  size: number,
+  read: (at: number, n: number) => Promise<Uint8Array>,
+): Promise<{ size: number; head: string; tailBytes: number; tailEocd: boolean }> {
+  const head = await read(0, Math.min(4, size));
+  const tailBytes = Math.min(size, 65557);
+  const tail = await read(size - tailBytes, tailBytes);
+  let tailEocd = false;
+  for (let i = tail.length - 22; i >= 0 && !tailEocd; i--) {
+    tailEocd = tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 5 && tail[i + 3] === 6;
+  }
+  return { size, head: hex(head), tailBytes: tail.length, tailEocd };
+}
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(" ");
 }
 
 /** Removes `path` through WASMFS. True if it is gone (removed, or was never there). */

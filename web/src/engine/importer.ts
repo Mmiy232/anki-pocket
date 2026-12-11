@@ -12,7 +12,7 @@
 // 3. The copy is removed, also when anything fails.
 
 import { call } from "./client";
-import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE } from "./ops";
+import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_STAT, FILE_WRITE } from "./ops";
 import { ImportAnkiPackageOptions, ImportAnkiPackageRequest, ImportResponse } from "./proto/anki/import_export_pb";
 import { holdImportDir, IMPORT_DIR, openCollection } from "./storage";
 
@@ -30,6 +30,8 @@ export interface ImportProgress {
   phase: "copy" | "import";
   done: number;
   total: number;
+  /** Copy phase only: chunks written to the engine Worker so far. */
+  chunks?: number;
 }
 
 export interface ImportResult {
@@ -42,12 +44,17 @@ export interface ImportResult {
  * needed). Rejects with EngineError if the engine cannot import it; the collection is
  * then unchanged (rslib imports in one transaction).
  */
-export function importPackage(file: File, onProgress: (p: ImportProgress) => void): Promise<ImportResult> {
+export function importPackage(
+  file: File,
+  onProgress: (p: ImportProgress) => void,
+  /** Diagnostics: gets the `$fileStat` JSON (what OPFS and WASMFS see of the copy) before the engine imports it. */
+  onDiag?: (json: string) => void,
+): Promise<ImportResult> {
   // One import at a time: they share one temp copy per file name and one worker write
   // handle, so two at once would clobber each other. From now until its copy is
   // removed, opening the collection leaves the import folder alone.
   const release = holdImportDir();
-  const run = queue.then(() => importNow(file, onProgress)).finally(release);
+  const run = queue.then(() => importNow(file, onProgress, onDiag)).finally(release);
   queue = run.then(
     () => {},
     () => {},
@@ -58,11 +65,24 @@ export function importPackage(file: File, onProgress: (p: ImportProgress) => voi
 /** The last queued import (always resolved, whatever its outcome). */
 let queue: Promise<void> = Promise.resolve();
 
-async function importNow(file: File, onProgress: (p: ImportProgress) => void): Promise<ImportResult> {
+async function importNow(
+  file: File,
+  onProgress: (p: ImportProgress) => void,
+  onDiag?: (json: string) => void,
+): Promise<ImportResult> {
   await openCollection();
   const path = `${IMPORT_DIR}/${safeFileName(file.name)}`;
   try {
     await copyIntoEngine(file, path, onProgress);
+    if (onDiag) {
+      // Diagnostics only: if they fail, say so and import anyway.
+      onDiag(
+        await call(FILE_STAT, encodePath(path)).then(
+          (out) => new TextDecoder().decode(out),
+          (e) => JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
+        ),
+      );
+    }
     onProgress({ phase: "import", done: 0, total: 1 });
     const request = new ImportAnkiPackageRequest({ packagePath: path, options: new ImportAnkiPackageOptions() });
     const response = ImportResponse.fromBinary(await call("importAnkiPackage", request.toBinary()));
@@ -84,11 +104,13 @@ async function copyIntoEngine(file: File, path: string, onProgress: (p: ImportPr
   const chunk = new Uint8Array(Math.min(CHUNK_BYTES, Math.max(total, 1)));
   let used = 0;
   let done = 0;
+  let chunks = 0;
   const send = async () => {
     await call(FILE_WRITE, chunk.subarray(0, used));
     done += used;
     used = 0;
-    onProgress({ phase: "copy", done, total });
+    chunks++;
+    onProgress({ phase: "copy", done, total, chunks });
   };
   try {
     for (;;) {
