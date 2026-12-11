@@ -15,6 +15,12 @@
     <button id="kill">Kill worker</button>
     <input type="file" id="apkg" accept=".apkg" />
     <button id="import">Import picked .apkg</button>
+    <hr />
+    <input id="deck" value="Pocket Small" />
+    <button id="study">Study deck</button>
+    <iframe id="card" sandbox="allow-same-origin" style="display: block; width: 100%; height: 260px; border: 1px solid #999; margin: 8px 0"></iframe>
+    <button id="show-answer" disabled>Show answer</button>
+    <div id="answers"></div>
     <pre id="log"></pre>
     <script type="module" src="/src/spike.ts"></script>
   </body>

@@ -5,8 +5,10 @@
 import { call, closeEngine } from "./engine/client";
 import { importPackage, type ImportProgress } from "./engine/importer";
 import { MEMORY } from "./engine/ops";
+import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
+import { DeckId } from "./engine/proto/anki/decks_pb";
 import { String as GenericString } from "./engine/proto/anki/generic_pb";
 import { AddNoteRequest, AddNoteResponse, AddNotesRequest, AddNotesResponse, Note } from "./engine/proto/anki/notes_pb";
 import { NotetypeId } from "./engine/proto/anki/notetypes_pb";
@@ -188,6 +190,76 @@ function importPickedConcurrently(n: number): Promise<ImportRun[]> {
   return Promise.all(Array.from({ length: n }, () => importPicked()));
 }
 
+/** Id of the deck with this name (as a string: ids exceed JS's safe integers). */
+async function deckIdByName(name: string): Promise<string> {
+  return DeckId.fromBinary(await call("getDeckIdByName", new GenericString({ val: name }).toBinary())).did.toString();
+}
+
+/** The card on screen, with the page elements that show it. */
+let shown: ReviewCard | undefined;
+let deckOnScreen: string | undefined;
+const cardFrame = () => document.getElementById("card") as HTMLIFrameElement;
+const answerRow = () => document.getElementById("answers")!;
+const showAnswerButton = () => document.getElementById("show-answer") as HTMLButtonElement;
+
+export interface ShownCard {
+  cardId: string;
+  questionHtml: string;
+  answerHtml: string;
+  intervals: [string, string, string, string];
+}
+
+/** Shows the next card of the deck (question side) in the iframe; null if nothing is due. */
+async function reviewNext(deckId: string): Promise<ShownCard | null> {
+  deckOnScreen = deckId;
+  shown = (await nextCard(BigInt(deckId))) ?? undefined;
+  answerRow().replaceChildren();
+  if (!shown) {
+    cardFrame().srcdoc = cardDocument("Done for today", "");
+    showAnswerButton().disabled = true;
+    return null;
+  }
+  cardFrame().srcdoc = cardDocument(shown.questionHtml, shown.css);
+  showAnswerButton().disabled = false;
+  return { cardId: shown.card.card!.id.toString(), ...pick(shown) };
+}
+
+function pick({ questionHtml, answerHtml, intervals }: ReviewCard) {
+  return { questionHtml, answerHtml, intervals };
+}
+
+/** Shows the answer side and the four answer buttons (each with its interval). */
+function reviewShowAnswer(): void {
+  if (!shown) {
+    throw new Error("no card on screen");
+  }
+  cardFrame().srcdoc = cardDocument(shown.answerHtml, shown.css);
+  const names = ["Again", "Hard", "Good", "Easy"];
+  answerRow().replaceChildren(
+    ...shown.intervals.map((interval, rating) => {
+      const b = document.createElement("button");
+      b.textContent = `${names[rating]} ${interval}`;
+      b.addEventListener("click", () => void reviewAnswer(rating as Rating).catch(reportError));
+      return b;
+    }),
+  );
+}
+
+/** Answers the card on screen and shows the next one. */
+async function reviewAnswer(rating: Rating): Promise<void> {
+  if (!shown) {
+    throw new Error("no card on screen");
+  }
+  const card: QueuedCard = shown.card;
+  await answer(card, rating);
+  shown = undefined;
+  await reviewNext(deckOnScreen!);
+}
+
+async function reviewCounts(deckId: string) {
+  return deckCounts(BigInt(deckId));
+}
+
 /** Terminates the engine Worker without closing the collection (like iOS killing the app). */
 function kill(): void {
   closeEngine();
@@ -207,6 +279,11 @@ const spike = {
   noteCount,
   engineMemory,
   importPicked,
+  deckIdByName,
+  reviewNext,
+  reviewShowAnswer,
+  reviewAnswer,
+  reviewCounts,
   importPickedConcurrently,
   kill,
 };
@@ -228,6 +305,9 @@ function button(id: string, run: () => Promise<unknown> | unknown): void {
     }
   });
 }
+function reportError(e: unknown): void {
+  log.textContent += `failed: ${e instanceof Error ? e.message : String(e)}\n`;
+}
 button("open", openCollection);
 button("add", () => addBasicNote("hello"));
 button("answer", answerFirstGood);
@@ -235,3 +315,8 @@ button("files", opfsFiles);
 button("close", closeCollection);
 button("kill", kill);
 button("import", importPicked);
+button("study", async () => {
+  const name = (document.getElementById("deck") as HTMLInputElement).value;
+  return reviewNext(await deckIdByName(name));
+});
+button("show-answer", reviewShowAnswer);
