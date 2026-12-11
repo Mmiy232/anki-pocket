@@ -1,0 +1,17 @@
+[package]
+name = "gen-methods"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Emits methods.json: Anki backend method name -> [service index, method index]"
+
+[dependencies]
+anki_proto_gen = { path = "/root/src/anki/rslib/proto_gen" }
+anyhow = "1.0.98"
+inflections = "1.1.1"
+prost-reflect = "0.16.5"
+serde_json = "1.0.140"
+
+# Stand-alone workspace: this crate lives outside Anki's workspace.
+[workspace]

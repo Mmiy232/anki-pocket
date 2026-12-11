@@ -1,0 +1,113 @@
+// Main-thread client of the engine: `openEngine()` once, then `call(method, bytes)`.
+// License: GNU AGPL, version 3 or later.
+
+import { BackendInit } from "./proto/anki/backend_pb";
+import type { EngineRequest, EngineResponse } from "./worker";
+
+/** An error returned by the engine. `kind` is `BackendError.kind`, or -1 if it is not from the backend. */
+export class EngineError extends Error {
+  kind: number;
+  constructor(kind: number, message: string) {
+    super(message);
+    this.name = "EngineError";
+    this.kind = kind;
+  }
+}
+
+/** Carries requests to an EngineHandler (a Web Worker in the browser) and brings responses back. */
+export interface Transport {
+  request(req: EngineRequest): Promise<EngineResponse>;
+  terminate(): void;
+}
+
+class WorkerTransport implements Transport {
+  private worker: Worker;
+  private pending = new Map<number, (res: EngineResponse) => void>();
+
+  constructor() {
+    this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    this.worker.onmessage = (e: MessageEvent<EngineResponse>) => {
+      this.pending.get(e.data.id)?.(e.data);
+      this.pending.delete(e.data.id);
+    };
+    this.worker.onerror = (e) => {
+      for (const [id, resolve] of this.pending) {
+        resolve({ id, ok: false, kind: -1, message: e.message || "engine worker failed" });
+      }
+      this.pending.clear();
+    };
+  }
+
+  request(req: EngineRequest): Promise<EngineResponse> {
+    return new Promise((resolve) => {
+      this.pending.set(req.id, resolve);
+      this.worker.postMessage(req);
+    });
+  }
+
+  terminate(): void {
+    this.worker.terminate();
+  }
+}
+
+/** Runs the handler in this thread. For environments without Web Workers (Node tests). */
+async function inProcessTransport(): Promise<Transport> {
+  const { EngineHandler } = await import("./worker");
+  const handler = new EngineHandler();
+  return { request: (req) => handler.handle(req), terminate: () => {} };
+}
+
+export interface OpenOptions {
+  /** Where to run the engine. Default: a Web Worker, or in-process if there are no Workers. */
+  transport?: Transport;
+  /** URL of the engine glue. Default: `<base>engine/anki-wasm.js` */
+  enginePath?: string;
+}
+
+let transport: Transport | undefined;
+let opened: Promise<void> | undefined;
+let nextId = 1;
+
+/** Starts the engine (once; later calls return the same promise) and opens the backend. */
+export function openEngine(options: OpenOptions = {}): Promise<void> {
+  opened ??= start(options).catch((e) => {
+    closeEngine();
+    throw e;
+  });
+  return opened;
+}
+
+async function start(options: OpenOptions): Promise<void> {
+  transport =
+    options.transport ?? (typeof Worker === "undefined" ? await inProcessTransport() : new WorkerTransport());
+  const enginePath =
+    options.enginePath ?? new URL(`${import.meta.env.BASE_URL}engine/anki-wasm.js`, self.location.href).href;
+  const init = new BackendInit({ preferredLangs: ["en"] });
+  await send({ id: nextId++, method: "$open", input: init.toBinary(), enginePath });
+}
+
+/** Stops the engine. A later `openEngine()` starts a fresh one. */
+export function closeEngine(): void {
+  transport?.terminate();
+  transport = undefined;
+  opened = undefined;
+}
+
+/**
+ * Calls a backend method by the name Anki's pages use (`getDeckNames`, `openCollection`, ...).
+ * `input` is the encoded request message; the result is the encoded response message.
+ */
+export async function call(method: string, input: Uint8Array = new Uint8Array()): Promise<Uint8Array> {
+  return send({ id: nextId++, method, input });
+}
+
+async function send(req: EngineRequest): Promise<Uint8Array> {
+  if (!transport) {
+    throw new EngineError(-1, "engine not open");
+  }
+  const res = await transport.request(req);
+  if (!res.ok) {
+    throw new EngineError(res.kind, res.message);
+  }
+  return res.output;
+}

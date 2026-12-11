@@ -1,0 +1,894 @@
+{
+  "abortMediaSync": [
+    1,
+    1
+  ],
+  "abortSync": [
+    1,
+    7
+  ],
+  "addCustomUndoEntry": [
+    3,
+    10
+  ],
+  "addDeck": [
+    7,
+    1
+  ],
+  "addDeckLegacy": [
+    7,
+    2
+  ],
+  "addImageOcclusionNote": [
+    37,
+    4
+  ],
+  "addImageOcclusionNotetype": [
+    37,
+    3
+  ],
+  "addMediaFile": [
+    41,
+    2
+  ],
+  "addMediaFromPath": [
+    41,
+    3
+  ],
+  "addMediaFromUrl": [
+    41,
+    0
+  ],
+  "addNote": [
+    25,
+    1
+  ],
+  "addNoteTags": [
+    45,
+    7
+  ],
+  "addNotes": [
+    25,
+    2
+  ],
+  "addNotetype": [
+    23,
+    0
+  ],
+  "addNotetypeLegacy": [
+    23,
+    2
+  ],
+  "addOrUpdateDeckConfigLegacy": [
+    11,
+    0
+  ],
+  "addOrUpdateDeckLegacy": [
+    7,
+    3
+  ],
+  "addOrUpdateFilteredDeck": [
+    7,
+    20
+  ],
+  "addOrUpdateNotetype": [
+    23,
+    4
+  ],
+  "afterNoteUpdates": [
+    25,
+    9
+  ],
+  "allBrowserColumns": [
+    29,
+    6
+  ],
+  "allDeckConfigLegacy": [
+    11,
+    2
+  ],
+  "allTags": [
+    45,
+    1
+  ],
+  "allTtsVoices": [
+    27,
+    1
+  ],
+  "ankihubLogin": [
+    17,
+    0
+  ],
+  "ankihubLogout": [
+    17,
+    1
+  ],
+  "answerCard": [
+    13,
+    4
+  ],
+  "awaitBackupCompletion": [
+    3,
+    3
+  ],
+  "browserRowForId": [
+    29,
+    7
+  ],
+  "buildSearchString": [
+    29,
+    0
+  ],
+  "buryOrSuspendCards": [
+    13,
+    14
+  ],
+  "cardStats": [
+    43,
+    0
+  ],
+  "cardsOfNote": [
+    25,
+    12
+  ],
+  "changeNotetype": [
+    23,
+    15
+  ],
+  "checkDatabase": [
+    3,
+    6
+  ],
+  "checkForUpdate": [
+    19,
+    1
+  ],
+  "checkMedia": [
+    41,
+    1
+  ],
+  "clearUnusedTags": [
+    45,
+    0
+  ],
+  "closeCollection": [
+    3,
+    1
+  ],
+  "clozeNumbersInNote": [
+    25,
+    8
+  ],
+  "compareAnswer": [
+    27,
+    15
+  ],
+  "completeTag": [
+    45,
+    10
+  ],
+  "computeFsrsParams": [
+    13,
+    30
+  ],
+  "computeFsrsParamsFromItems": [
+    13,
+    0
+  ],
+  "computeMemoryState": [
+    13,
+    37
+  ],
+  "computeOptimalRetention": [
+    13,
+    32
+  ],
+  "congratsInfo": [
+    13,
+    11
+  ],
+  "countsForDeckToday": [
+    13,
+    10
+  ],
+  "createBackup": [
+    3,
+    2
+  ],
+  "customStudy": [
+    13,
+    27
+  ],
+  "customStudyDefaults": [
+    13,
+    28
+  ],
+  "deckTree": [
+    7,
+    4
+  ],
+  "deckTreeLegacy": [
+    7,
+    5
+  ],
+  "decodeIriPaths": [
+    27,
+    12
+  ],
+  "defaultDeckForNotetype": [
+    25,
+    4
+  ],
+  "defaultsForAdding": [
+    25,
+    3
+  ],
+  "describeNextStates": [
+    13,
+    24
+  ],
+  "downloadRelease": [
+    33,
+    1
+  ],
+  "emptyFilteredDeck": [
+    13,
+    15
+  ],
+  "emptyTrash": [
+    41,
+    5
+  ],
+  "encodeIriPaths": [
+    27,
+    11
+  ],
+  "evaluateParams": [
+    13,
+    35
+  ],
+  "evaluateParamsLegacy": [
+    13,
+    36
+  ],
+  "exportAnkiPackage": [
+    39,
+    4
+  ],
+  "exportCardCsv": [
+    39,
+    8
+  ],
+  "exportCollectionPackage": [
+    39,
+    1
+  ],
+  "exportDataset": [
+    13,
+    2
+  ],
+  "exportNoteCsv": [
+    39,
+    7
+  ],
+  "extendLimits": [
+    13,
+    9
+  ],
+  "extractAvTags": [
+    27,
+    3
+  ],
+  "extractClozeForTyping": [
+    27,
+    16
+  ],
+  "extractLatex": [
+    27,
+    4
+  ],
+  "extractMediaFiles": [
+    41,
+    8
+  ],
+  "extractStaticMediaFiles": [
+    41,
+    7
+  ],
+  "fieldNamesForNotes": [
+    25,
+    10
+  ],
+  "filteredDeckOrderLabels": [
+    7,
+    21
+  ],
+  "findAndReplace": [
+    29,
+    5
+  ],
+  "findAndReplaceTag": [
+    45,
+    9
+  ],
+  "formatTimespan": [
+    35,
+    1
+  ],
+  "fsrsBenchmark": [
+    13,
+    1
+  ],
+  "fullUploadOrDownload": [
+    1,
+    6
+  ],
+  "fuzzDelta": [
+    13,
+    38
+  ],
+  "getAbsoluteMediaPath": [
+    41,
+    9
+  ],
+  "getAddonInfo": [
+    19,
+    0
+  ],
+  "getAllConfig": [
+    9,
+    4
+  ],
+  "getAllDecksLegacy": [
+    7,
+    6
+  ],
+  "getAuxNotetypeConfigKey": [
+    23,
+    12
+  ],
+  "getAuxTemplateConfigKey": [
+    23,
+    13
+  ],
+  "getCard": [
+    5,
+    0
+  ],
+  "getChangeNotetypeInfo": [
+    23,
+    14
+  ],
+  "getClozeFieldOrds": [
+    23,
+    18
+  ],
+  "getConfigBool": [
+    9,
+    5
+  ],
+  "getConfigJson": [
+    9,
+    0
+  ],
+  "getConfigString": [
+    9,
+    7
+  ],
+  "getCsvMetadata": [
+    39,
+    5
+  ],
+  "getCurrentDeck": [
+    7,
+    23
+  ],
+  "getCustomColours": [
+    3,
+    15
+  ],
+  "getDeck": [
+    7,
+    8
+  ],
+  "getDeckAndChildNames": [
+    7,
+    14
+  ],
+  "getDeckConfig": [
+    11,
+    1
+  ],
+  "getDeckConfigLegacy": [
+    11,
+    3
+  ],
+  "getDeckConfigsForUpdate": [
+    11,
+    6
+  ],
+  "getDeckIdByName": [
+    7,
+    7
+  ],
+  "getDeckLegacy": [
+    7,
+    12
+  ],
+  "getDeckNames": [
+    7,
+    13
+  ],
+  "getEmptyCards": [
+    27,
+    5
+  ],
+  "getFieldNames": [
+    23,
+    16
+  ],
+  "getGraphPreferences": [
+    43,
+    3
+  ],
+  "getIgnoredBeforeCount": [
+    11,
+    8
+  ],
+  "getImageForOcclusion": [
+    37,
+    0
+  ],
+  "getImageOcclusionFields": [
+    37,
+    2
+  ],
+  "getImageOcclusionNote": [
+    37,
+    1
+  ],
+  "getImportAnkiPackagePresets": [
+    39,
+    3
+  ],
+  "getLatestRelease": [
+    33,
+    0
+  ],
+  "getNote": [
+    25,
+    6
+  ],
+  "getNotetype": [
+    23,
+    6
+  ],
+  "getNotetypeIdByName": [
+    23,
+    10
+  ],
+  "getNotetypeLegacy": [
+    23,
+    7
+  ],
+  "getNotetypeNames": [
+    23,
+    8
+  ],
+  "getNotetypeNamesAndCounts": [
+    23,
+    9
+  ],
+  "getOptimalRetentionParameters": [
+    13,
+    31
+  ],
+  "getOrCreateFilteredDeck": [
+    7,
+    19
+  ],
+  "getPreferences": [
+    9,
+    9
+  ],
+  "getQueuedCards": [
+    13,
+    3
+  ],
+  "getRetentionWorkload": [
+    11,
+    9
+  ],
+  "getReviewLogs": [
+    43,
+    1
+  ],
+  "getSchedulingStates": [
+    13,
+    23
+  ],
+  "getSingleNotetypeOfNotes": [
+    25,
+    13
+  ],
+  "getStockNotetypeLegacy": [
+    23,
+    5
+  ],
+  "getUndoStatus": [
+    3,
+    7
+  ],
+  "gradeNow": [
+    13,
+    20
+  ],
+  "graphs": [
+    43,
+    2
+  ],
+  "helpPageLink": [
+    21,
+    0
+  ],
+  "htmlToTextLine": [
+    27,
+    14
+  ],
+  "i18nResources": [
+    35,
+    2
+  ],
+  "importAnkiPackage": [
+    39,
+    2
+  ],
+  "importCollectionPackage": [
+    39,
+    0
+  ],
+  "importCsv": [
+    39,
+    6
+  ],
+  "importJsonFile": [
+    39,
+    9
+  ],
+  "importJsonString": [
+    39,
+    10
+  ],
+  "joinSearchNodes": [
+    29,
+    3
+  ],
+  "latestProgress": [
+    3,
+    4
+  ],
+  "mediaSyncStatus": [
+    1,
+    2
+  ],
+  "mergeUndoEntries": [
+    3,
+    11
+  ],
+  "newDeck": [
+    7,
+    0
+  ],
+  "newDeckConfigLegacy": [
+    11,
+    4
+  ],
+  "newDeckLegacy": [
+    7,
+    15
+  ],
+  "newNote": [
+    25,
+    0
+  ],
+  "noteFieldsCheck": [
+    25,
+    11
+  ],
+  "openCollection": [
+    3,
+    0
+  ],
+  "rebuildFilteredDeck": [
+    13,
+    16
+  ],
+  "redo": [
+    3,
+    9
+  ],
+  "removeCards": [
+    5,
+    2
+  ],
+  "removeConfig": [
+    9,
+    3
+  ],
+  "removeDeckConfig": [
+    11,
+    5
+  ],
+  "removeDecks": [
+    7,
+    16
+  ],
+  "removeNoteTags": [
+    45,
+    8
+  ],
+  "removeNotes": [
+    25,
+    7
+  ],
+  "removeNotetype": [
+    23,
+    11
+  ],
+  "removeTags": [
+    45,
+    2
+  ],
+  "renameDeck": [
+    7,
+    18
+  ],
+  "renameTags": [
+    45,
+    6
+  ],
+  "renderExistingCard": [
+    27,
+    6
+  ],
+  "renderMarkdown": [
+    27,
+    10
+  ],
+  "renderUncommittedCard": [
+    27,
+    7
+  ],
+  "renderUncommittedCardLegacy": [
+    27,
+    8
+  ],
+  "reparentDecks": [
+    7,
+    17
+  ],
+  "reparentTags": [
+    45,
+    5
+  ],
+  "replaceSearchNode": [
+    29,
+    4
+  ],
+  "repositionDefaults": [
+    13,
+    29
+  ],
+  "restoreBuriedAndSuspendedCards": [
+    13,
+    12
+  ],
+  "restoreNotetypeToStock": [
+    23,
+    17
+  ],
+  "restoreTrash": [
+    41,
+    6
+  ],
+  "schedTimingToday": [
+    13,
+    5
+  ],
+  "scheduleCardsAsNew": [
+    13,
+    17
+  ],
+  "scheduleCardsAsNewDefaults": [
+    13,
+    18
+  ],
+  "searchCards": [
+    29,
+    1
+  ],
+  "searchNotes": [
+    29,
+    2
+  ],
+  "setActiveBrowserColumns": [
+    29,
+    8
+  ],
+  "setConfigBool": [
+    9,
+    6
+  ],
+  "setConfigJson": [
+    9,
+    1
+  ],
+  "setConfigJsonNoUndo": [
+    9,
+    2
+  ],
+  "setConfigString": [
+    9,
+    8
+  ],
+  "setCurrentDeck": [
+    7,
+    22
+  ],
+  "setCustomCertificate": [
+    1,
+    8
+  ],
+  "setDeck": [
+    5,
+    3
+  ],
+  "setDeckCollapsed": [
+    7,
+    11
+  ],
+  "setDueDate": [
+    13,
+    19
+  ],
+  "setFlag": [
+    5,
+    4
+  ],
+  "setGraphPreferences": [
+    43,
+    4
+  ],
+  "setLoadBalancerEnabled": [
+    3,
+    14
+  ],
+  "setPreferences": [
+    9,
+    10
+  ],
+  "setTagCollapsed": [
+    45,
+    3
+  ],
+  "setWantsAbort": [
+    3,
+    5
+  ],
+  "simulateFsrsReview": [
+    13,
+    33
+  ],
+  "simulateFsrsWorkload": [
+    13,
+    34
+  ],
+  "sortCards": [
+    13,
+    21
+  ],
+  "sortDeck": [
+    13,
+    22
+  ],
+  "stateIsLeech": [
+    13,
+    25
+  ],
+  "stripAvTags": [
+    27,
+    9
+  ],
+  "stripHtml": [
+    27,
+    0
+  ],
+  "studiedToday": [
+    13,
+    6
+  ],
+  "studiedTodayMessage": [
+    13,
+    7
+  ],
+  "syncCollection": [
+    1,
+    5
+  ],
+  "syncLogin": [
+    1,
+    3
+  ],
+  "syncMedia": [
+    1,
+    0
+  ],
+  "syncStatus": [
+    1,
+    4
+  ],
+  "tagTree": [
+    45,
+    4
+  ],
+  "translateString": [
+    35,
+    0
+  ],
+  "trashMediaFiles": [
+    41,
+    4
+  ],
+  "unburyDeck": [
+    13,
+    13
+  ],
+  "undo": [
+    3,
+    8
+  ],
+  "updateCards": [
+    5,
+    1
+  ],
+  "updateDeck": [
+    7,
+    9
+  ],
+  "updateDeckConfigs": [
+    11,
+    7
+  ],
+  "updateDeckLegacy": [
+    7,
+    10
+  ],
+  "updateImageOcclusionNote": [
+    37,
+    5
+  ],
+  "updateNotes": [
+    25,
+    5
+  ],
+  "updateNotetype": [
+    23,
+    1
+  ],
+  "updateNotetypeLegacy": [
+    23,
+    3
+  ],
+  "updateStats": [
+    13,
+    8
+  ],
+  "upgradeScheduler": [
+    13,
+    26
+  ],
+  "writeTtsStream": [
+    27,
+    2
+  ]
+}

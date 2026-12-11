@@ -6,6 +6,13 @@
     "test:node": "vitest run test/*.node.test.ts"
   },
   "devDependencies": {
+    "@bufbuild/protoc-gen-es": "^1.10.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^1.10.1"
   }
 }
