@@ -1,0 +1,16 @@
+diff --git a/rslib/io/src/lib.rs b/rslib/io/src/lib.rs
+index bddaf96..6906ba7 100644
+--- a/rslib/io/src/lib.rs
++++ b/rslib/io/src/lib.rs
+@@ -259,7 +259,10 @@ pub fn atomic_rename(file: NamedTempFile, target: &Path, fsync: bool) -> Result<
+             op: FileOp::Sync,
+         })?;
+     }
+-    file.persist(target)?;
++    // Close the file before renaming it: a file system may refuse to rename an open
++    // file (in the browser, Emscripten WASMFS on OPFS fails with EIO, because OPFS
++    // cannot move a file while an access handle on it is open).
++    file.into_temp_path().persist(target)?;
+     #[cfg(not(windows))]
+     if fsync {
+         let abs_path;

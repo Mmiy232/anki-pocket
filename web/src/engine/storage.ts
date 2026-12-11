@@ -8,6 +8,7 @@
 // and /anki/collection.media/x.jpg as "collection.media" -> "x.jpg".
 
 import { call, openEngine } from "./client";
+import { MOUNT_OPFS } from "./ops";
 import { CloseCollectionRequest, OpenCollectionRequest } from "./proto/anki/collection_pb";
 
 export const COLLECTION_DIR = "/anki";
@@ -15,18 +16,35 @@ export const COLLECTION_PATH = `${COLLECTION_DIR}/collection.anki2`;
 export const MEDIA_FOLDER_PATH = `${COLLECTION_DIR}/collection.media`;
 export const MEDIA_DB_PATH = `${COLLECTION_DIR}/collection.media.db2`;
 
-/** Worker op that mounts OPFS at /anki (`MOUNT_OPFS` in worker.ts; not imported so the page bundle stays small). */
-const MOUNT_OPFS = "$mountOpfs";
+/** The open collection: which engine start it belongs to, and the open in progress or done. */
+let open: { engine: Promise<void>; done: Promise<void> } | undefined;
 
 /**
  * Starts the engine if needed, mounts OPFS and opens the collection at
  * /anki/collection.anki2 (rslib creates a new one if the file is absent).
+ * Calling it again while the collection is open (or opening) does nothing more.
  */
-export async function openCollection(): Promise<void> {
+export function openCollection(): Promise<void> {
+  // openEngine() returns the same promise until the engine is closed, so a new one
+  // means a new engine (for example after closeEngine()) whose collection is not open.
+  const engine = openEngine();
+  if (open?.engine !== engine) {
+    const done = openOn(engine).catch((e) => {
+      if (open?.done === done) {
+        open = undefined;
+      }
+      throw e;
+    });
+    open = { engine, done };
+  }
+  return open.done;
+}
+
+async function openOn(engine: Promise<void>): Promise<void> {
   // Ask the browser not to evict our data. A refusal is not an error: iOS decides
   // by its own rules (home-screen apps keep their storage).
   await navigator.storage?.persist?.().catch(() => false);
-  await openEngine();
+  await engine;
   await call(MOUNT_OPFS);
   await call(
     "openCollection",
@@ -40,6 +58,7 @@ export async function openCollection(): Promise<void> {
 
 /** Closes the collection (checkpoints the WAL into collection.anki2). The engine keeps running. */
 export async function closeCollection(): Promise<void> {
+  open = undefined;
   await call("closeCollection", new CloseCollectionRequest({ downgradeToSchema11: false }).toBinary());
 }
 

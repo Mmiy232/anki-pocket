@@ -1,0 +1,30 @@
+// Names of the engine Worker's own operations (not backend methods; see worker.ts).
+// A separate tiny module, so page code can name them without bundling the worker.
+// License: GNU AGPL, version 3 or later.
+
+/** Starts the engine (input = encoded BackendInit). */
+export const OPEN = "$open";
+
+/**
+ * Mounts the OPFS root at /anki (see `ap_mount_opfs` in engine/src/main.rs). No input,
+ * empty output; calling it again is a no-op. Runs on the Worker, never on the page.
+ */
+export const MOUNT_OPFS = "$mountOpfs";
+
+/**
+ * Starts writing a file under /anki (input = UTF-8 path, e.g. "/anki/import/x.apkg").
+ * Parent folders are created; an existing file is replaced. One write at a time.
+ */
+export const FILE_BEGIN = "$fileBegin";
+
+/** Appends the input bytes to the file started by FILE_BEGIN. */
+export const FILE_WRITE = "$fileWrite";
+
+/** Flushes and closes the file started by FILE_BEGIN. */
+export const FILE_END = "$fileEnd";
+
+/** Removes a file under /anki (input = UTF-8 path). A missing file is not an error. */
+export const FILE_REMOVE = "$fileRemove";
+
+/** Debug: output = UTF-8 JSON `{"wasmBytes": n}`, the engine's current WebAssembly memory size. */
+export const MEMORY = "$memory";

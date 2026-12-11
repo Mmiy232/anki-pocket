@@ -3,6 +3,8 @@
 // License: GNU AGPL, version 3 or later.
 
 import { call, closeEngine } from "./engine/client";
+import { importPackage, type ImportProgress } from "./engine/importer";
+import { MEMORY } from "./engine/ops";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
 import { String as GenericString } from "./engine/proto/anki/generic_pb";
@@ -103,6 +105,84 @@ async function opfsFiles(): Promise<Record<string, OpfsFile | { error: string }>
   return out;
 }
 
+/** Number of notes in the collection. */
+async function noteCount(): Promise<number> {
+  return SearchResponse.fromBinary(await call("searchNotes", new SearchRequest({ search: "" }).toBinary())).ids.length;
+}
+
+/** Names of the entries of one folder in the OPFS root ([] if it does not exist). */
+async function opfsDir(name: string): Promise<string[]> {
+  const root = await navigator.storage.getDirectory();
+  let dir: FileSystemDirectoryHandle;
+  try {
+    dir = await root.getDirectoryHandle(name);
+  } catch {
+    return [];
+  }
+  const names: string[] = [];
+  for await (const entry of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+    names.push(entry);
+  }
+  return names.sort();
+}
+
+/** Debug: size of the engine's WebAssembly memory in bytes (it only grows, so this is also its peak). */
+async function engineMemory(): Promise<number> {
+  const json = new TextDecoder().decode(await call(MEMORY));
+  return (JSON.parse(json) as { wasmBytes: number }).wasmBytes;
+}
+
+interface PhaseLog {
+  events: number;
+  last?: { done: number; total: number };
+  ms: number;
+}
+
+/** What one `importPicked()` did; errors are returned (not thrown) so tests can see their class. */
+export interface ImportRun {
+  result?: { notesAdded: number; notesUpdated: number };
+  error?: { name: string; message: string };
+  /** Phases in the order they were first reported. */
+  phases: string[];
+  copy: PhaseLog;
+  import: PhaseLog;
+  /** Engine memory when the copy reported its last byte. */
+  heapAfterCopy?: number;
+}
+
+/** Imports the file picked in #apkg and records its progress reports. */
+async function importPicked(): Promise<ImportRun> {
+  const input = document.getElementById("apkg") as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) {
+    throw new Error("no file picked in #apkg");
+  }
+  const run: ImportRun = { phases: [], copy: { events: 0, ms: 0 }, import: { events: 0, ms: 0 } };
+  const started: Record<string, number> = {};
+  let heapAfterCopy: Promise<number> | undefined;
+  const onProgress = (p: ImportProgress) => {
+    const now = performance.now();
+    if (!run.phases.includes(p.phase)) {
+      run.phases.push(p.phase);
+      started[p.phase] = now;
+    }
+    const log = run[p.phase];
+    log.events++;
+    log.last = { done: p.done, total: p.total };
+    log.ms = Math.round(now - started[p.phase]);
+    if (p.phase === "copy" && p.done === p.total) {
+      heapAfterCopy = engineMemory();
+    }
+  };
+  try {
+    run.result = await importPackage(file, onProgress);
+  } catch (e) {
+    run.error = e instanceof Error ? { name: e.name, message: e.message } : { name: "unknown", message: String(e) };
+  }
+  run.heapAfterCopy = await heapAfterCopy?.catch(() => undefined);
+  return run;
+}
+
 /** Terminates the engine Worker without closing the collection (like iOS killing the app). */
 function kill(): void {
   closeEngine();
@@ -118,9 +198,19 @@ const spike = {
   cardReps,
   seed,
   opfsFiles,
+  opfsDir,
+  noteCount,
+  engineMemory,
+  importPicked,
   kill,
 };
-(window as unknown as { spike: typeof spike }).spike = spike;
+export type Spike = typeof spike;
+declare global {
+  interface Window {
+    spike: Spike;
+  }
+}
+window.spike = spike;
 
 const log = document.getElementById("log")!;
 function button(id: string, run: () => Promise<unknown> | unknown): void {
@@ -138,3 +228,4 @@ button("answer", answerFirstGood);
 button("files", opfsFiles);
 button("close", closeCollection);
 button("kill", kill);
+button("import", importPicked);

@@ -5,6 +5,9 @@
 
 import { BackendError } from "./proto/anki/backend_pb";
 import methods from "./methods.json";
+import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE, MEMORY, MOUNT_OPFS, OPEN } from "./ops";
+
+export { MOUNT_OPFS, OPEN } from "./ops";
 
 /** The `ap_*` C ABI of engine/src/main.rs plus the Emscripten runtime bits we use. */
 export interface EngineModule {
@@ -24,17 +27,14 @@ export interface EngineModule {
   _free(ptr: number): void;
   /** The live WebAssembly.Memory (exported by the engine build). */
   wasmMemory: { readonly buffer: ArrayBufferLike };
-  FS: unknown;
+  /** Emscripten's WASMFS JS API (only the part we use). `unlink` returns 0 or -errno. */
+  FS: { unlink(path: string): number };
 }
 
-/** `open` starts the engine (input = encoded BackendInit); anything else is a method name. */
-export const OPEN = "$open";
-
-/**
- * Mounts the OPFS root at /anki (see `ap_mount_opfs` in engine/src/main.rs). No input,
- * empty output; calling it again is a no-op. Runs on this Worker, never on the page.
- */
-export const MOUNT_OPFS = "$mountOpfs";
+// Besides backend methods (by name, see methods.json) the worker has its own ops,
+// named in ops.ts: `$open` starts the engine (input = encoded BackendInit), `$mountOpfs`
+// mounts OPFS at /anki, `$file*` write and remove files under /anki, `$memory` reports
+// the engine's memory size.
 
 export interface EngineRequest {
   id: number;
@@ -61,6 +61,9 @@ export class EngineHandler {
   private module: EngineModule | undefined;
   private opening: Promise<void> | undefined;
   private opfsChecked = false;
+  private opfsMounted = false;
+  /** The file FILE_BEGIN opened, until FILE_END. */
+  private writing: { path: string; access: SyncAccessHandle; offset: number } | undefined;
 
   /** Handles one request. Never throws: failures become `ok: false` responses. */
   async handle(req: EngineRequest): Promise<EngineResponse> {
@@ -70,6 +73,18 @@ export class EngineHandler {
       }
       if (req.method === MOUNT_OPFS) {
         return await this.mountOpfs(req.id);
+      }
+      switch (req.method) {
+        case FILE_BEGIN:
+          return await this.fileBegin(req.id, decodePath(req.input));
+        case FILE_WRITE:
+          return this.fileWrite(req.id, req.input ?? new Uint8Array());
+        case FILE_END:
+          return this.fileEnd(req.id);
+        case FILE_REMOVE:
+          return await this.fileRemove(req.id, decodePath(req.input));
+        case MEMORY:
+          return this.memory(req.id);
       }
       const entry = Object.hasOwn(methodMap, req.method) ? methodMap[req.method] : undefined;
       if (!entry) {
@@ -133,7 +148,101 @@ export class EngineHandler {
     if (code !== 0) {
       return fail(id, `mounting OPFS at /anki failed (code ${code})`);
     }
+    this.opfsMounted = true;
     return { id, ok: true, output: new Uint8Array() };
+  }
+
+  /**
+   * Opens `path` (under /anki) for writing, replacing any file there. The bytes go
+   * straight to OPFS through a sync access handle on this Worker: no copy in the
+   * engine's memory. WASMFS finds the file later by name, because the OPFS backend
+   * looks up names it has not cached in OPFS itself; removing any old file through
+   * WASMFS first makes sure it has no stale entry for this name cached.
+   */
+  private async fileBegin(id: number, path: string): Promise<EngineResponse> {
+    const m = this.mountedModule();
+    this.closeWrite();
+    unlinkInEngine(m, path);
+    const handle = await opfsFile(path, true);
+    const access = await (handle as FileSystemFileHandle & {
+      createSyncAccessHandle(): Promise<SyncAccessHandle>;
+    }).createSyncAccessHandle();
+    access.truncate(0);
+    this.writing = { path, access, offset: 0 };
+    return { id, ok: true, output: new Uint8Array() };
+  }
+
+  private fileWrite(id: number, bytes: Uint8Array): EngineResponse {
+    if (!this.writing) {
+      return fail(id, "no file is being written");
+    }
+    const { path, access, offset } = this.writing;
+    const written = access.write(bytes, { at: offset });
+    this.writing.offset += written;
+    if (written !== bytes.length) {
+      this.closeWrite();
+      return fail(id, `short write to ${path}: ${written} of ${bytes.length} bytes (storage full?)`);
+    }
+    return { id, ok: true, output: new Uint8Array() };
+  }
+
+  private fileEnd(id: number): EngineResponse {
+    if (!this.writing) {
+      return fail(id, "no file is being written");
+    }
+    const { access } = this.writing;
+    this.writing = undefined;
+    try {
+      access.flush();
+    } finally {
+      access.close();
+    }
+    return { id, ok: true, output: new Uint8Array() };
+  }
+
+  /**
+   * Removes `path` (under /anki); a missing file is fine. Goes through WASMFS so its
+   * cache stays right; if WASMFS cannot (it fails while it has the file open), the
+   * file is removed in OPFS directly.
+   */
+  private async fileRemove(id: number, path: string): Promise<EngineResponse> {
+    const m = this.mountedModule();
+    if (this.writing?.path === path) {
+      this.closeWrite();
+    }
+    if (unlinkInEngine(m, path)) {
+      return { id, ok: true, output: new Uint8Array() };
+    }
+    const { dir, name } = await opfsParent(path, false);
+    try {
+      await dir.removeEntry(name);
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "NotFoundError")) {
+        throw e;
+      }
+    }
+    return { id, ok: true, output: new Uint8Array() };
+  }
+
+  private memory(id: number): EngineResponse {
+    if (!this.module) {
+      return fail(id, "engine not open");
+    }
+    const json = JSON.stringify({ wasmBytes: this.module.wasmMemory.buffer.byteLength });
+    return { id, ok: true, output: new TextEncoder().encode(json) };
+  }
+
+  private mountedModule(): EngineModule {
+    if (!this.module || !this.opfsMounted) {
+      throw new Error("OPFS not mounted (call $mountOpfs first)");
+    }
+    return this.module;
+  }
+
+  private closeWrite(): void {
+    const access = this.writing?.access;
+    this.writing = undefined;
+    access?.close();
   }
 
   private command(
@@ -162,6 +271,50 @@ export class EngineHandler {
       m._free(outPtrPtr);
     }
   }
+}
+
+/** The part of FileSystemSyncAccessHandle we use (not in every DOM lib yet). */
+interface SyncAccessHandle {
+  write(buffer: ArrayBufferView, options?: { at?: number }): number;
+  truncate(size: number): void;
+  flush(): void;
+  close(): void;
+}
+
+/** The input of a `$file*` op: a UTF-8 path under /anki, without "." or ".." parts. */
+function decodePath(input: Uint8Array | undefined): string {
+  const path = new TextDecoder().decode(input ?? new Uint8Array());
+  const parts = path.split("/");
+  if (parts[0] !== "" || parts[1] !== "anki" || parts.length < 3 || parts.slice(2).some((p) => !p || p === "." || p === "..")) {
+    throw new Error(`not a file path under /anki: ${JSON.stringify(path)}`);
+  }
+  return path;
+}
+
+/** Removes `path` through WASMFS. True if it is gone (removed, or was never there). */
+function unlinkInEngine(m: EngineModule, path: string): boolean {
+  const ENOENT = 44; // Emscripten's errno numbering
+  const code = m.FS.unlink(path);
+  return code === 0 || code === -ENOENT;
+}
+
+/**
+ * The OPFS folder holding `path` (/anki is the OPFS root, see storage.ts) and the
+ * file's name in it. With `create`, missing folders are made.
+ */
+async function opfsParent(path: string, create: boolean): Promise<{ dir: FileSystemDirectoryHandle; name: string }> {
+  const parts = path.split("/").slice(2);
+  const name = parts.pop()!;
+  let dir = await navigator.storage.getDirectory();
+  for (const part of parts) {
+    dir = await dir.getDirectoryHandle(part, { create });
+  }
+  return { dir, name };
+}
+
+async function opfsFile(path: string, create: boolean): Promise<FileSystemFileHandle> {
+  const { dir, name } = await opfsParent(path, create);
+  return dir.getFileHandle(name, { create });
 }
 
 /** Name of the scratch file `checkOpfs` creates and removes in the OPFS root. */

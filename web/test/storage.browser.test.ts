@@ -3,24 +3,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { OpfsFile } from "../src/spike";
 
-type Spike = {
-  openCollection(): Promise<void>;
-  closeCollection(): Promise<void>;
-  storageUsage(): Promise<{ usedBytes: number; quotaBytes: number }>;
-  addBasicNote(front: string, back?: string): Promise<string>;
-  searchCount(search: string): Promise<number>;
-  answerFirstGood(): Promise<string>;
-  cardReps(cardId: string): Promise<number>;
-  seed(totalBytes: number): Promise<number>;
-  opfsFiles(): Promise<Record<string, OpfsFile | { error: string }>>;
-  kill(): void;
-};
-declare global {
-  interface Window {
-    spike: Spike;
-  }
-}
-
 // Playwright's WebKit build for Windows lacks the OPFS features the WASMFS OPFS
 // backend needs; Safari on iOS/macOS has them (sync access handles since Safari 15.2).
 // Evidence (Playwright 1.66, WebKit 27.2 "webkit-2405", Windows 11):
@@ -125,4 +107,19 @@ test("no full-file rewrite", async ({ page }) => {
   // ...it was appended to the WAL, and that append is small.
   expect(wal1).toBeGreaterThan(wal0);
   expect(wal1 - wal0).toBeLessThan(1024 * 1024);
+  // Positive evidence that only a little was written: the origin's storage grew by
+  // less than 1 MiB (a rewrite of the >50 MiB file would show up here).
+  expect(usageAfter.usedBytes - usageBefore.usedBytes).toBeLessThan(1024 * 1024);
+});
+
+test("openCollection again while open is a no-op", async ({ page }) => {
+  await load(page);
+  const count = await page.evaluate(async () => {
+    await window.spike.openCollection();
+    await window.spike.addBasicNote("still open");
+    // A second openCollection RPC would fail: rslib refuses to open an open collection.
+    await Promise.all([window.spike.openCollection(), window.spike.openCollection()]);
+    return window.spike.searchCount("still open");
+  });
+  expect(count).toBe(1);
 });
