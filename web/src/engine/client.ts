@@ -30,12 +30,16 @@ class WorkerTransport implements Transport {
       this.pending.get(e.data.id)?.(e.data);
       this.pending.delete(e.data.id);
     };
-    this.worker.onerror = (e) => {
-      for (const [id, resolve] of this.pending) {
-        resolve({ id, ok: false, kind: -1, message: e.message || "engine worker failed" });
-      }
-      this.pending.clear();
-    };
+    this.worker.onerror = (e) => this.failAll(e.message || "engine worker failed");
+    // A reply that cannot be deserialized has no readable id, so every pending request fails.
+    this.worker.onmessageerror = () => this.failAll("engine worker message could not be deserialized");
+  }
+
+  private failAll(message: string): void {
+    for (const [id, resolve] of this.pending) {
+      resolve({ id, ok: false, kind: -1, message });
+    }
+    this.pending.clear();
   }
 
   request(req: EngineRequest): Promise<EngineResponse> {
@@ -78,12 +82,20 @@ export function openEngine(options: OpenOptions = {}): Promise<void> {
 }
 
 async function start(options: OpenOptions): Promise<void> {
+  const enginePath = options.enginePath ?? defaultEnginePath();
   transport =
     options.transport ?? (typeof Worker === "undefined" ? await inProcessTransport() : new WorkerTransport());
-  const enginePath =
-    options.enginePath ?? new URL(`${import.meta.env.BASE_URL}engine/anki-wasm.js`, self.location.href).href;
   const init = new BackendInit({ preferredLangs: ["en"] });
   await send({ id: nextId++, method: "$open", input: init.toBinary(), enginePath });
+}
+
+/** `<base>engine/anki-wasm.js` next to the page; outside a browser there is no page, so callers must pass `enginePath`. */
+function defaultEnginePath(): string {
+  const page = globalThis.location?.href;
+  if (!page) {
+    throw new EngineError(-1, "enginePath is required outside a browser");
+  }
+  return new URL(`${import.meta.env.BASE_URL}engine/anki-wasm.js`, page).href;
 }
 
 /** Stops the engine. A later `openEngine()` starts a fresh one. */
