@@ -5,4 +5,4 @@ dist/
 web/public/engine/
 web/test-results/
 web/playwright-report/
-web/dist-pages/
+web/dist-pages*/

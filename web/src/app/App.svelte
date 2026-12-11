@@ -1,10 +1,12 @@
 <script lang="ts">
   // The app shell: makes the page cross-origin isolated, takes and opens the engine
   // (session.ts), then shows the tabs, each with its own push stack (nav.svelte.ts).
-  // Screens are registered by name in `screens` below.
+  // Screens are registered by name in `screens` below. In the built app it follows the
+  // service worker (sw.js: offline cache) for new versions and shows the update banner
+  // on every screen but Study (update.svelte.ts); nothing reloads while Study is open.
   import { onMount, type Component } from "svelte";
   import { fade } from "svelte/transition";
-  import { ensureIsolation } from "../coi";
+  import { ensureIsolation, registerServiceWorker } from "../coi";
   import { onEngineRestart, startSession } from "../engine/session";
   import { nav, TABS, type Screen } from "./nav.svelte";
   import { applyTheme, settings } from "./settings.svelte";
@@ -17,6 +19,8 @@
   import Study from "./screens/Study.svelte";
   import ScreenHost from "./ui/ScreenHost.svelte";
   import TabBar from "./ui/TabBar.svelte";
+  import UpdateBanner from "./ui/UpdateBanner.svelte";
+  import { updates } from "./update.svelte";
 
   type Registered = {
     component: Component<any>;
@@ -69,9 +73,21 @@
   $effect(() => applyTheme(settings.theme));
   let restarting = $state(false);
 
+  /** The Study screen is open (on top or under another screen): no update banner, no reload. */
+  const studying = $derived(nav.isOpen("study"));
+  $effect(() => updates.hold(studying));
+
   async function begin(): Promise<void> {
     boot = { kind: "starting" };
-    if (!(await ensureIsolation())) {
+    const isolated = await ensureIsolation();
+    if (isolated && import.meta.env.PROD && "serviceWorker" in navigator) {
+      // Registered on every launch: it moves a phone still on the legacy coi-sw.js to sw.js.
+      registerServiceWorker().then(
+        (registration) => updates.watch(registration),
+        (e: unknown) => console.warn("service worker registration failed:", e),
+      );
+    }
+    if (!isolated) {
       boot = {
         kind: "failed",
         title: "Anki Pocket can't start here",
@@ -199,6 +215,10 @@
   />
 {:else}
   <Boot title={boot.title} message={boot.message} action="Try again" onaction={boot.retry} />
+{/if}
+
+{#if updates.ready && !studying}
+  <UpdateBanner onapply={() => updates.applyUpdate()} />
 {/if}
 
 {#if restarting}

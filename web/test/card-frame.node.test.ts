@@ -1,56 +1,81 @@
 // Unit tests for the card frame's page (src/app/card-frame.ts) and how review.ts finds
 // a picture's media file in a card's HTML and puts play buttons for its sounds.
 import { describe, expect, it } from "vitest";
-import { cardDocument, cardPolicy, FRAME_MEDIA_PREFIX, frameMedia } from "../src/app/card-frame";
+import {
+  cardDocument,
+  cardPolicy,
+  fetchCardAssets,
+  FRAME_MEDIA_PREFIX,
+  frameMedia,
+  scriptHash,
+  type CardPageAssets,
+} from "../src/app/card-frame";
 import { MISSING_MEDIA_SRC, mediaFileName, rewriteMediaSrc, withPlayButtons, type AvTag } from "../src/engine/review";
 
-const BASE = "http://localhost:5179/anki/";
+const ASSETS: CardPageAssets = {
+  styles: [":root{--canvas:#fff}", "body{margin:20px}"],
+  script: "parent.postMessage('hi', '*');",
+  scriptHash: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+};
 
 function doc(overrides: Partial<Parameters<typeof cardDocument>[0]> = {}): string {
-  return cardDocument({ html: "<b>Front</b>", css: ".card { color: red; }", ord: 0, night: false, fontScale: 1, base: BASE, ...overrides });
+  return cardDocument({ html: "<b>Front</b>", css: ".card { color: red; }", ord: 0, night: false, fontScale: 1, assets: ASSETS, ...overrides });
 }
 
 describe("cardDocument", () => {
   it("is a whole page with Anki's CSS, the note type's CSS and the card", () => {
     const page = doc();
     expect(page.startsWith("<!doctype html>")).toBe(true);
-    expect(page).toContain(`<link rel="stylesheet" crossorigin href="${BASE}reviewer.css">`);
-    expect(page).toContain("<style>.card { color: red; }</style>");
+    // Anki's webview.css, then reviewer.css, then the note type's CSS.
+    const webview = page.indexOf("<style>:root{--canvas:#fff}</style>");
+    const reviewer = page.indexOf("<style>body{margin:20px}</style>");
+    expect(webview).toBeGreaterThan(0);
+    expect(reviewer).toBeGreaterThan(webview);
+    expect(page.indexOf("<style>.card { color: red; }</style>")).toBeGreaterThan(reviewer);
     expect(page).toContain('<body class="card card1"><div id="qa" dir="auto"><b>Front</b></div></body>');
-    // Anki's MathJax configuration, then MathJax, in this order.
-    const config = page.indexOf(`src="${BASE}mathjax.js"`);
-    const mathJax = page.indexOf(`src="${BASE}js/vendor/mathjax/tex-chtml-full.js"`);
-    expect(config).toBeGreaterThan(0);
-    expect(mathJax).toBeGreaterThan(config);
-    // No inline script at all.
-    expect(page).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+  });
+
+  it("loads nothing from the network: Anki's files are in the page or come from the app", () => {
+    const page = doc();
+    // No <link> and no script with a src: the frame is not controlled by the service
+    // worker (an opaque origin), so anything it fetched itself would fail offline.
+    expect(page).not.toMatch(/<link\b/i);
+    expect(page).not.toMatch(/<script\b[^>]*\bsrc=/i);
+    expect(page).not.toMatch(/https?:/);
   });
 
   it("runs the app's frame script first, before the card is parsed (its link guard)", () => {
     const page = doc();
-    const own = page.indexOf(`<script crossorigin src="${BASE}pocket-card.js"></script>`);
+    const own = page.indexOf(`<script>${ASSETS.script}</script>`);
     expect(own).toBeGreaterThan(0);
-    expect(own).toBeLessThan(page.indexOf(`src="${BASE}mathjax.js"`));
     expect(own).toBeLessThan(page.indexOf("<body"));
-  });
-
-  it("fetches every file by CORS (the frame's opaque origin, under the app's COEP)", () => {
-    const tags = doc().match(/<(link|script)\b[^>]*>/g)!;
-    expect(tags.length).toBe(5);
-    for (const tag of tags) {
-      expect(tag).toMatch(/ crossorigin /);
-    }
+    // The only script of the page.
+    expect(page.match(/<script\b/g)).toHaveLength(1);
   });
 
   it("sets the CSP first, before anything loads", () => {
     const page = doc();
     const csp = page.indexOf('http-equiv="Content-Security-Policy"');
     expect(csp).toBeGreaterThan(0);
-    expect(csp).toBeLessThan(page.indexOf("<link"));
-    expect(page).toContain(`content="${cardPolicy(BASE)}"`);
-    expect(cardPolicy(BASE)).toBe(
-      `default-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline' ${BASE}; ` +
-        `font-src blob: data: ${BASE}; script-src ${BASE}; base-uri 'none'`,
+    expect(csp).toBeLessThan(page.indexOf("<style"));
+    expect(csp).toBeLessThan(page.indexOf("<script"));
+    expect(page).toContain(`content="${cardPolicy(ASSETS.scriptHash)}"`);
+    // Scripts: only the app's own (by its hash) and the frame's own blob: URLs (MathJax,
+    // made from the app's Blobs); no host at all.
+    expect(cardPolicy(ASSETS.scriptHash)).toBe(
+      "default-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline'; " +
+        `font-src blob: data:; script-src '${ASSETS.scriptHash}' blob:; base-uri 'none'`,
+    );
+  });
+
+  it("refuses a script hash that is not a sha256 source, and a script that would end its element", () => {
+    expect(() => doc({ assets: { ...ASSETS, scriptHash: "sha256-x' 'unsafe-inline" } })).toThrow();
+    expect(() => doc({ assets: { ...ASSETS, script: "a</SCRIPT><b>" } })).toThrow();
+  });
+
+  it("keeps Anki's CSS inside its <style>", () => {
+    expect(doc({ assets: { ...ASSETS, styles: ["a{}</style><script>alert(1)</script>"] } })).not.toContain(
+      "</style><script>alert(1)",
     );
   });
 
@@ -73,7 +98,7 @@ describe("cardDocument", () => {
   it("gives the page its token, in the head before anything the card brings", () => {
     const page = doc({ token: "t0k3n" });
     expect(page).toContain('<meta name="pocket-token" content="t0k3n">');
-    expect(page.indexOf('name="pocket-token"')).toBeLessThan(page.indexOf("<link"));
+    expect(page.indexOf('name="pocket-token"')).toBeLessThan(page.indexOf("<script"));
     expect(() => doc({ token: 'x"><script>' })).toThrow();
   });
 
@@ -137,12 +162,6 @@ describe("cardDocument", () => {
 
   it("keeps the note type's CSS inside its <style>", () => {
     expect(doc({ css: "a{}</style><script>alert(1)</script>" })).not.toContain("</style><script>alert(1)");
-  });
-
-  it("refuses a base that is not an absolute URL of a folder", () => {
-    expect(() => doc({ base: "/anki/" })).toThrow();
-    expect(() => doc({ base: "http://x/anki" })).toThrow();
-    expect(() => doc({ base: 'http://x/"><script>/' })).toThrow();
   });
 });
 
@@ -263,5 +282,46 @@ describe("frameMedia", () => {
 
   it("leaves HTML without media as it is", () => {
     expect(frameMedia("<b>x</b>", new Map())).toEqual({ html: "<b>x</b>", blobs: {} });
+  });
+});
+
+describe("card assets", () => {
+  it("hashes the frame script as a CSP sha256 source", async () => {
+    // printf 'alert(1)' | openssl dgst -sha256 -binary | base64
+    expect(await scriptHash("alert(1)")).toBe("sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=");
+  });
+
+  it("reads Anki's files from the site (through the app's own, cached fetch) and finds MathJax's fonts", async () => {
+    const base = "https://example.test/anki-pocket/anki/";
+    const files: Record<string, string> = {
+      "webview.css": ":root{--canvas:#fff}",
+      "reviewer.css": "body{margin:20px}",
+      "pocket-card.js": "alert(1)",
+      "mathjax.js": "window.MathJax={}",
+      "js/vendor/mathjax/tex-chtml-full.js":
+        'a={src:\'url("%%URL%%/MathJax_Zero.woff") format("woff")\'},b={src:\'url("%%URL%%/MathJax_Main-Regular.woff")\'}',
+      "js/vendor/mathjax/output/chtml/fonts/woff-v2/MathJax_Zero.woff": "zero",
+      "js/vendor/mathjax/output/chtml/fonts/woff-v2/MathJax_Main-Regular.woff": "main",
+    };
+    const asked: string[] = [];
+    const fetcher = async (url: string | URL | Request) => {
+      const path = String(url).slice(base.length);
+      asked.push(path);
+      return path in files ? new Response(files[path]) : new Response("not found", { status: 404 });
+    };
+    const assets = await fetchCardAssets(base, fetcher);
+    expect(assets.styles).toEqual([files["webview.css"], files["reviewer.css"]]);
+    expect(assets.script).toBe("alert(1)");
+    expect(assets.scriptHash).toBe("sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=");
+    expect(await assets.mathJax.config.text()).toBe("window.MathJax={}");
+    expect(assets.mathJax.config.type).toBe("text/javascript");
+    expect(await assets.mathJax.script.text()).toBe(files["js/vendor/mathjax/tex-chtml-full.js"]);
+    expect(Object.keys(assets.mathJax.fonts).sort()).toEqual(["MathJax_Main-Regular.woff", "MathJax_Zero.woff"]);
+    expect(await assets.mathJax.fonts["MathJax_Zero.woff"].text()).toBe("zero");
+    expect(asked.every((path) => path in files)).toBe(true);
+
+    // A file that cannot be read fails the whole set (Study offers "Try again").
+    delete files["reviewer.css"];
+    await expect(fetchCardAssets(base, fetcher)).rejects.toThrow(/reviewer\.css/);
   });
 });

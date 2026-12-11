@@ -13,13 +13,14 @@ file of the same Anki 26.11 build, as Anki's build has no separate MathJax licen
 | --- | --- | --- |
 | `reviewer.css` | `css/reviewer.css` | `sourceMappingURL` comment removed (the map is not shipped) |
 | `webview.css` | `css/webview.css` | same; provides the colour variables (`--canvas`, `--fg`, ...) that `reviewer.css` uses |
-| `mathjax.js` | `js/mathjax.js` (Anki's MathJax configuration) | `loader.paths.mathjax` points next to this file instead of `/_anki/js/vendor/mathjax`; `loader.versionWarnings` off (no "No version information" console warning per card) |
+| `mathjax.js` | `js/mathjax.js` (Anki's MathJax configuration) | `loader.paths.mathjax` is `pocket-mathjax:` instead of `/_anki/js/vendor/mathjax` (the card frame runs MathJax from blob: URLs and gives it its fonts; nothing is loaded from that path); `loader.versionWarnings` off (no "No version information" console warning per card) |
 | `js/vendor/mathjax/tex-chtml-full.js` | `js/vendor/mathjax/tex-chtml-full.js` (MathJax 3.2.2) | none |
 | `js/vendor/mathjax/output/chtml/fonts/woff-v2/*.woff` | same path | none |
 | `js/vendor/mathjax/LICENSE` | — (MathJax's licence, Apache-2.0; its terms copied from the licence file of the Anki 26.11 build) | added here |
 
 Only what MathJax needs to typeset TeX in CommonHTML is here: the combined component
-and its fonts (it fetches only the fonts a card uses). Left out on purpose:
+and its fonts (the app reads them all and hands them to the card frame, see
+`src/app/card-frame.ts`). Left out on purpose:
 `js/vendor/mathjax/a11y/` and `js/vendor/mathjax/sre/` (accessibility extensions and
 speech rules, loaded only if a reader turns them on in MathJax's context menu, which
 cannot keep its settings in the card frame anyway: no storage in an opaque origin),
@@ -27,5 +28,6 @@ Anki's `reviewer.js` (the app shows and answers cards itself) and jQuery.
 
 `pocket-card.js` is Anki Pocket's own (AGPL-3.0-or-later): the small script that runs
 first in the card frame (keeps clicks from navigating it, gives MathJax's menu a storage
-that keeps nothing, puts the card's media in place, typesets, scrolls to the answer,
+that keeps nothing, puts the card's media in place, runs MathJax from the app's Blobs
+and typesets, scrolls to the answer,
 reports taps, links and play buttons to the app).

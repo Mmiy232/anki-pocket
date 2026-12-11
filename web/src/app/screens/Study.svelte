@@ -33,7 +33,7 @@
   } from "../../engine/card-actions";
   import { answer, nextCard, type AvTag, type Rating, type ReviewCard } from "../../engine/review";
   import { QueuedCards_Queue } from "../../engine/proto/anki/scheduler_pb";
-  import { cardAssetsBase, cardDocument, frameMedia } from "../card-frame";
+  import { cardAssets, cardDocument, frameMedia, type CardAssets } from "../card-frame";
   import { nav } from "../nav.svelte";
   import { settings } from "../settings.svelte";
   import { sound } from "../sound";
@@ -65,6 +65,8 @@
   /** What went wrong, with the way to try again; shown in place of the buttons. */
   let failure = $state<{ title: string; message: string; retry: () => void } | undefined>();
   let night = $state(false);
+  /** Anki's files for the card frame (card-frame.ts), read before the first card shows. */
+  let assets = $state.raw<CardAssets | undefined>();
   let frame = $state<HTMLIFrameElement>();
   /** The frame's scripts have run for the page shown (MathJax typeset). */
   let ready = $state(false);
@@ -101,7 +103,7 @@
    * frame asks for by them, and the page's own random token.
    */
   const page = $derived.by(() => {
-    if (!current) {
+    if (!current || !assets) {
       return undefined;
     }
     void renders;
@@ -113,7 +115,7 @@
       ord: current.ord,
       night,
       fontScale: settings.fontScale,
-      base: cardAssetsBase(),
+      assets,
       token,
     });
     return { doc, token, blobs: side.blobs };
@@ -202,6 +204,8 @@
     failure = undefined;
     busy = true;
     try {
+      // Read once (from the service worker's cache: offline too); a failure offers "Try again".
+      assets ??= await cardAssets();
       const next = await nextCard(deckId);
       if (gone) {
         next?.release();
@@ -432,6 +436,8 @@
     if (type === "media") {
       // An opaque origin: "*" is the only target that reaches it (the token says it is our page).
       frame.contentWindow?.postMessage({ pocketMedia: page.blobs }, "*");
+    } else if (type === "mathjax" && assets) {
+      frame.contentWindow?.postMessage({ pocketMathJax: assets.mathJax }, "*");
     } else if (type === "tap") {
       tapped(data.x);
     } else if (type === "play") {

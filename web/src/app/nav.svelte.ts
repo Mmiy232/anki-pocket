@@ -48,6 +48,11 @@ export class Nav {
     return this.#stacks[this.tab].length - 1;
   }
 
+  /** A screen of this name is on any tab's stack, on top or covered. */
+  isOpen(name: string): boolean {
+    return TABS.some((tab) => this.#stacks[tab].some((entry) => entry.screen.name === name));
+  }
+
   /** Shows a new screen on top of the selected tab's stack (it slides in). */
   push(screen: Screen): void {
     this.last = "push";

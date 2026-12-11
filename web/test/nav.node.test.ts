@@ -73,4 +73,19 @@ describe("nav (node)", () => {
     expect(new Set(keys).size).toBe(2);
     expect(keys[1]).not.toBe(first);
   });
+
+  it("knows whether a screen is open on any tab, covered or not", () => {
+    const nav = new Nav();
+    expect(nav.isOpen("study")).toBe(false);
+    nav.push({ name: "study", props: { title: "Deck" } });
+    expect(nav.isOpen("study")).toBe(true);
+    nav.push({ name: "card-info" }); // over Study: Study is still open
+    expect(nav.isOpen("study")).toBe(true);
+    nav.select("settings");
+    expect(nav.isOpen("study")).toBe(true); // on another tab's stack
+    nav.select("decks");
+    nav.pop();
+    nav.replace({ name: "congrats" });
+    expect(nav.isOpen("study")).toBe(false);
+  });
 });

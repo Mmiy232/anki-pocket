@@ -1,26 +1,106 @@
-// Serves a GitHub-Pages-like copy of the site for test/pages.browser.test.ts:
-// built with BASE=/anki-pocket/ and served under that sub-path with NO COOP/COEP headers
-// (like Pages), so only coi-sw.js can make the page cross-origin isolated. Like Pages it
-// sends `Access-Control-Allow-Origin: *` and no CORP: the card frame (an opaque origin,
-// which the service worker does not control) loads Anki's files by CORS.
+// Serves GitHub-Pages-like copies of the site for test/pages.browser.test.ts and
+// test/offline.browser.test.ts: built with BASE=/anki-pocket/ and served under that
+// sub-path with NO COOP/COEP headers (like Pages), so only the service worker can make
+// the page cross-origin isolated. Like Pages it sends `Access-Control-Allow-Origin: *`
+// and no CORP.
+//
+// It holds three builds and serves one at a time (offline.browser.test.ts switches):
+//   a       this build, as `npm run build` makes it (vite build, engine, precache manifest)
+//   b       a copy of a with one change (<meta name="pocket-build" content="b"> in
+//           index.html), its precache manifest written again: a new version
+//   legacy  the app at LEGACY_COMMIT, the last one before sw.js: it registers coi-sw.js,
+//           as the app on the user's iPhone does (built once, kept while the commit is the same)
+// Control (outside the site's path):
+//   GET /__pages/serve/<a|b|legacy>   serve that build from now on (a at start)
+//   GET /__pages/network/<on|off>     off: drop every connection to the site, like no network
 // usage: node test/pages-server.mjs <port>
-import { execSync } from "node:child_process";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  copyFileSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const out = "dist-pages";
+const repo = join(root, "..");
 const base = "/anki-pocket/";
 const port = Number(process.argv[2] ?? 5180);
+/** The last commit whose app is isolated by coi-sw.js alone (no sw.js, no cache). */
+const LEGACY_COMMIT = "afc7e4bad565f3bbb3c53cde0c1b06444bc0b7a2";
 
-execSync(`npx vite build --outDir ${out} --emptyOutDir`, { cwd: root, stdio: "inherit", env: { ...process.env, BASE: base } });
-// Engine binaries come from the committed engine-dist/, as in CI.
-mkdirSync(join(root, out, "engine"), { recursive: true });
-for (const name of readdirSync(join(root, "engine-dist"))) {
-  copyFileSync(join(root, "engine-dist", name), join(root, out, "engine", name));
+const builds = {
+  a: join(root, "dist-pages"),
+  b: join(root, "dist-pages-b"),
+  legacy: join(root, "dist-pages-legacy"),
+};
+const env = { ...process.env, BASE: base };
+const vite = join(root, "node_modules", "vite", "bin", "vite.js");
+
+/** Copies a folder (cpSync crashed node on this machine, see scripts/stage-engine.mjs). */
+function copyDir(from, to) {
+  mkdirSync(to, { recursive: true });
+  for (const name of readdirSync(from)) {
+    const source = join(from, name);
+    if (statSync(source).isDirectory()) {
+      copyDir(source, join(to, name));
+    } else {
+      copyFileSync(source, join(to, name));
+    }
+  }
 }
+
+/** Engine binaries come from the committed engine-dist/, as in CI. */
+function stageEngine(out) {
+  execFileSync(process.execPath, ["scripts/stage-engine.mjs", "stage", out], { cwd: root, stdio: "inherit" });
+}
+
+// a: this build.
+execFileSync(process.execPath, [vite, "build", "--outDir", builds.a, "--emptyOutDir"], { cwd: root, stdio: "inherit", env });
+stageEngine(builds.a);
+// b: the same site with one change, so a new version of the service worker.
+rmSync(builds.b, { recursive: true, force: true });
+copyDir(builds.a, builds.b);
+const indexB = join(builds.b, "index.html");
+writeFileSync(indexB, readFileSync(indexB, "utf8").replace("<head>", '<head>\n    <meta name="pocket-build" content="b" />'));
+for (const out of [builds.a, builds.b]) {
+  execFileSync(process.execPath, ["scripts/precache-manifest.mjs", out], { cwd: root, stdio: "inherit" });
+}
+// legacy: the app at LEGACY_COMMIT, built from its sources (taken out of git) with this
+// folder's node_modules.
+const stamp = join(builds.legacy, ".commit");
+if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== LEGACY_COMMIT) {
+  const src = join(root, "dist-pages-legacy-src");
+  rmSync(src, { recursive: true, force: true });
+  const paths = ["web/index.html", "web/spike.html", "web/src", "web/public", "web/vite.config.ts", "web/svelte.config.js", "web/package.json"];
+  const listed = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", LEGACY_COMMIT, "--", ...paths], { cwd: repo });
+  if (!listed.length) {
+    throw new Error(`no sources of ${LEGACY_COMMIT} found`);
+  }
+  for (const path of listed.toString("utf8").split("\0").filter(Boolean)) {
+    const file = join(src, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, execFileSync("git", ["show", `${LEGACY_COMMIT}:${path}`], { cwd: repo, maxBuffer: 64 << 20 }));
+  }
+  execFileSync(process.execPath, [vite, "build", "--outDir", builds.legacy, "--emptyOutDir"], {
+    cwd: join(src, "web"),
+    stdio: "inherit",
+    env,
+  });
+  stageEngine(builds.legacy);
+  writeFileSync(stamp, LEGACY_COMMIT);
+}
+
+let serving = "a";
+let networkOn = true;
 
 const types = {
   ".html": "text/html",
@@ -31,22 +111,42 @@ const types = {
   ".webmanifest": "application/manifest+json",
   ".png": "image/png",
   ".woff": "font/woff",
+  ".md": "text/markdown",
 };
 createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
+  const control = /^\/__pages\/(serve|network)\/([a-z]+)$/.exec(url.pathname);
+  if (control) {
+    const [, what, value] = control;
+    if (what === "serve" && value in builds) {
+      serving = value;
+    } else if (what === "network" && (value === "on" || value === "off")) {
+      networkOn = value === "on";
+    } else {
+      res.writeHead(400).end("unknown");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain" }).end(`${what} ${value}`);
+    return;
+  }
+  if (!networkOn) {
+    req.socket.destroy();
+    return;
+  }
   if (!url.pathname.startsWith(base)) {
     res.writeHead(404).end("not under " + base);
     return;
   }
-  let file = normalize(join(root, out, decodeURIComponent(url.pathname.slice(base.length))));
-  if (!file.startsWith(join(root, out))) {
+  const out = builds[serving];
+  let file = normalize(join(out, decodeURIComponent(url.pathname.slice(base.length))));
+  if (file !== out && !file.startsWith(out + sep)) {
     res.writeHead(403).end();
     return;
   }
   if (existsSync(file) && statSync(file).isDirectory()) {
     file = join(file, "index.html");
   }
-  if (!existsSync(file)) {
+  if (!existsSync(file) || file.endsWith(".commit")) {
     res.writeHead(404).end("not found");
     return;
   }

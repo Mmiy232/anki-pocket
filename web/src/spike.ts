@@ -7,7 +7,7 @@ import { call, closeEngine } from "./engine/client";
 import { importPackage, type ImportProgress, type PackageOptions } from "./engine/importer";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, MEMORY } from "./engine/ops";
 import { answer, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
-import { cardAssetsBase, cardDocument } from "./app/card-frame";
+import { cardAssets, cardDocument } from "./app/card-frame";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { restartEngine, startSession as startEngineSession, type SessionOptions, type SessionState } from "./engine/session";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
@@ -275,9 +275,16 @@ export interface ShownCard {
 }
 
 /** The spike's card page: the app's card frame document, without night mode. */
-function spikeCardDocument(html: string, css: string, ord = 0): string {
-  return cardDocument({ html, css, ord, night: false, fontScale: 1, base: cardAssetsBase() });
+async function spikeCardDocument(html: string, css: string, ord = 0): Promise<string> {
+  return cardDocument({ html, css, ord, night: false, fontScale: 1, assets: await cardAssets() });
 }
+
+// The card page asks for MathJax (pocket-card.js); its media are the spike's own blob URLs.
+addEventListener("message", (event: MessageEvent) => {
+  if (event.source === cardFrame().contentWindow && (event.data as { pocketCard?: unknown } | null)?.pocketCard === "mathjax") {
+    void cardAssets().then((assets) => cardFrame().contentWindow?.postMessage({ pocketMathJax: assets.mathJax }, "*"));
+  }
+});
 
 /** Shows the next card of the deck (question side) in the iframe; null if nothing is due. */
 async function reviewNext(deckId: string): Promise<ShownCard | null> {
@@ -286,12 +293,12 @@ async function reviewNext(deckId: string): Promise<ShownCard | null> {
   shown = (await nextCard(BigInt(deckId))) ?? undefined;
   answerRow().replaceChildren();
   if (!shown) {
-    cardFrame().srcdoc = spikeCardDocument("Done for today", "");
+    cardFrame().srcdoc = await spikeCardDocument("Done for today", "");
     showAnswerButton().disabled = true;
     before?.release();
     return null;
   }
-  cardFrame().srcdoc = spikeCardDocument(shown.questionHtml, shown.css, shown.ord);
+  cardFrame().srcdoc = await spikeCardDocument(shown.questionHtml, shown.css, shown.ord);
   // The card shown before is off screen now: free its pictures.
   before?.release();
   showAnswerButton().disabled = false;
@@ -303,14 +310,15 @@ function pick({ questionHtml, answerHtml, intervals }: ReviewCard) {
 }
 
 /** Shows the answer side and the four answer buttons (each with its interval). */
-function reviewShowAnswer(): void {
+async function reviewShowAnswer(): Promise<void> {
   if (!shown) {
     throw new Error("no card on screen");
   }
-  cardFrame().srcdoc = spikeCardDocument(shown.answerHtml, shown.css, shown.ord);
+  const card = shown;
+  cardFrame().srcdoc = await spikeCardDocument(card.answerHtml, card.css, card.ord);
   const names = ["Again", "Hard", "Good", "Easy"];
   answerRow().replaceChildren(
-    ...shown.intervals.map((interval, rating) => {
+    ...card.intervals.map((interval, rating) => {
       const b = document.createElement("button");
       b.textContent = `${names[rating]} ${interval}`;
       b.addEventListener("click", () => void reviewAnswer(rating as Rating).catch(reportError));

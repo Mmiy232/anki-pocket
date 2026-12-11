@@ -1,11 +1,23 @@
 // Makes the page cross-origin isolated on a host that cannot set COOP/COEP headers:
-// registers public/coi-sw.js and reloads once when it takes control.
+// registers the service worker (src/sw.ts, built to sw.js: the offline cache, which
+// also adds the isolation headers) and reloads once it is active.
 // License: GNU AGPL, version 3 or later.
 
 const RELOADED = "coi-reloaded";
 
-/** How long the service worker may take to become active before we give up. */
-const READY_TIMEOUT_MS = 10_000;
+/**
+ * How long the service worker may take to become active before we give up. It
+ * precaches the whole build (the engine is most of it) before it activates.
+ */
+const READY_TIMEOUT_MS = 60_000;
+
+/**
+ * Registers sw.js (scope: the site's base path). Registering it again is harmless; on
+ * a phone still controlled by the legacy coi-sw.js this is what moves it to sw.js.
+ */
+export function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
+  return navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: "none" });
+}
 
 /**
  * Resolves true when the page is cross-origin isolated. If it is not and the service
@@ -21,20 +33,20 @@ export async function ensureIsolation(readyTimeoutMs = READY_TIMEOUT_MS): Promis
     return false;
   }
   try {
-    await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}coi-sw.js`);
+    await registerServiceWorker();
     // `ready` never settles if the worker never activates (it has no error event).
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       navigator.serviceWorker.ready,
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`coi-sw.js not active after ${readyTimeoutMs / 1000} s`)),
+          () => reject(new Error(`sw.js not active after ${readyTimeoutMs / 1000} s`)),
           readyTimeoutMs,
         );
       }),
     ]).finally(() => clearTimeout(timer));
   } catch (e) {
-    console.warn("coi-sw registration failed:", e);
+    console.warn("service worker registration failed:", e);
     return false;
   }
   if (sessionStorage.getItem(RELOADED)) {

@@ -24,4 +24,21 @@ describe("ensureIsolation (node)", () => {
     expect(result).toBe(false);
     expect(reload).not.toHaveBeenCalled();
   });
+
+  it("registers sw.js (the offline cache, which also isolates) and reloads once it is active", async () => {
+    const reload = vi.fn();
+    const register = vi.fn(async () => ({}));
+    vi.stubGlobal("window", { crossOriginIsolated: false, isSecureContext: true });
+    vi.stubGlobal("navigator", { serviceWorker: { register, ready: Promise.resolve({}) } });
+    const stored = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    vi.stubGlobal("location", { reload });
+    void ensureIsolation(1000);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(register).toHaveBeenCalledWith("/sw.js", { updateViaCache: "none" });
+  });
 });
+

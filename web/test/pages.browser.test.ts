@@ -1,5 +1,6 @@
-// GitHub Pages simulation (Task 7): the site is built with BASE=/anki-pocket/ and served
-// WITHOUT COOP/COEP headers (test/pages-server.mjs). Only coi-sw.js can isolate the page.
+// GitHub Pages simulation: the site is built with BASE=/anki-pocket/ and served
+// WITHOUT COOP/COEP headers (test/pages-server.mjs). Only the service worker (sw.js)
+// can isolate the page. Offline use and updates: offline.browser.test.ts.
 // The app is the index (/anki-pocket/); the engine spike stays at spike.html.
 // Run: npx playwright test pages
 import { fileURLToPath } from "node:url";
@@ -77,14 +78,21 @@ test("the app at the sub-path index becomes isolated and opens the engine", asyn
   expect(errors).toEqual([]);
 });
 
-test("the card frame loads Anki's files on the sub-path (CORS, no CORP)", async ({ page }) => {
-  // The card frame has an opaque origin, so the service worker does not control it:
-  // Anki's files reach it straight from the server, which (like Pages) sends no CORP
-  // but allows CORS. Its MathJax must still render.
+test("the card frame gets Anki's files from the app on the sub-path, and fetches nothing itself", async ({ page }) => {
+  // The card frame has an opaque origin, so the service worker does not control it
+  // (offline its own requests would fail): the app reads Anki's files through the
+  // service worker and puts them in the frame's page or hands them over as Blobs.
+  // Its MathJax must still render.
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const blocked: string[] = [];
   page.on("requestfailed", (r) => blocked.push(`${r.url()} ${r.failure()?.errorText}`));
+  const fromFrame: string[] = [];
+  page.on("request", (r) => {
+    if (r.frame() !== page.mainFrame() && /^https?:/.test(r.url())) {
+      fromFrame.push(r.url());
+    }
+  });
   await page.goto("/anki-pocket/");
   await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 60_000 });
   const chooser = page.waitForEvent("filechooser");
@@ -104,6 +112,7 @@ test("the card frame loads Anki's files on the sub-path (CORS, no CORP)", async 
   await page.getByRole("button", { name: "Show Answer" }).click();
   await page.locator('[data-answer="Easy"]').click();
   await expect(card.locator("mjx-container")).toHaveCount(1);
-  expect(blocked.filter((line) => line.includes("/anki-pocket/anki/"))).toEqual([]);
+  expect(blocked).toEqual([]);
+  expect(fromFrame).toEqual([]);
   expect(errors).toEqual([]);
 });

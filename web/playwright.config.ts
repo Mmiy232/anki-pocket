@@ -5,6 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 5179;
 const PAGES_PORT = 5180; // GitHub-Pages-like server without COOP/COEP (test/pages-server.mjs)
+/** Tests of the built site on PAGES_PORT (the service worker: isolation, offline, updates). */
+const PAGES_TESTS = "**/{pages,offline}.browser.test.ts";
 
 export default defineConfig({
   testDir: "test",
@@ -15,12 +17,12 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: `http://localhost:${PORT}` },
   projects: [
-    { name: "chromium", testIgnore: "**/pages.*", use: { ...devices["Desktop Chrome"] } },
-    { name: "webkit", testIgnore: "**/pages.*", use: { ...devices["Desktop Safari"] } },
+    { name: "chromium", testIgnore: PAGES_TESTS, use: { ...devices["Desktop Chrome"] } },
+    { name: "webkit", testIgnore: PAGES_TESTS, use: { ...devices["Desktop Safari"] } },
     // Chromium only: Windows WebKit lacks OPFS sync handles (see storage.browser.test.ts).
     {
       name: "pages-chromium",
-      testMatch: "**/pages.browser.test.ts",
+      testMatch: PAGES_TESTS,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${PAGES_PORT}` },
     },
   ],

@@ -1,18 +1,23 @@
 // Anki Pocket's own script in the card frame (not Anki's; AGPL-3.0-or-later).
-// Runs first in the card page's head, before the card is parsed, so that no click can
-// navigate the frame (see src/app/card-frame.ts). Once the page is parsed and Anki's
-// MathJax has run (DOMContentLoaded comes after deferred scripts) it gets the card's
-// media from the app, typesets the card's math and scrolls to the answer as Anki's
-// reviewer does. It tells the app when the card was tapped. The frame has an opaque
-// origin: postMessage is its only way to the app.
+// The app puts it in the card page as its one inline script (allowed by its hash, see
+// src/app/card-frame.ts), in the head, so it runs before the card is parsed and no
+// click can navigate the frame. Once the page is parsed it gets the card's media and
+// Anki's MathJax from the app (the frame fetches nothing itself: its opaque origin is
+// not controlled by the service worker, so offline its requests would fail), runs
+// MathJax from blob: URLs of its own, typesets the card's math and scrolls to the answer
+// as Anki's reviewer does. It tells the app when the card was tapped. The frame has an
+// opaque origin: postMessage is its only way to the app.
 //
 // Messages to the app, each with this page's token (<meta name="pocket-token">, which
 // the app checks): { pocketCard: "media" } (asks for the Blobs of the card's media),
-// { pocketCard: "tap", x } (x: where across the card, 0 left edge to 1 right edge, for
-// the tap zones), { pocketCard: "link", href } (a link the app may open outside),
-// { pocketCard: "play", sound: "q:0" } (a sound's play button: the app plays it),
-// { pocketCard: "ready" } (media in place, math typeset).
-// From the app: { pocketMedia: { [media token]: Blob } }.
+// { pocketCard: "mathjax" } (asks for MathJax), { pocketCard: "tap", x } (x: where
+// across the card, 0 left edge to 1 right edge, for the tap zones), { pocketCard: "link",
+// href } (a link the app may open outside), { pocketCard: "play", sound: "q:0" } (a
+// sound's play button: the app plays it), { pocketCard: "ready" } (media in place, math
+// typeset).
+// From the app: { pocketMedia: { [media token]: Blob } } and { pocketMathJax: { config,
+// script, fonts: { [file name]: Blob } } } (Anki's MathJax configuration, MathJax's
+// combined component and its fonts).
 "use strict";
 (() => {
   // The frame's opaque origin has no storage: reading localStorage throws, and MathJax's
@@ -192,24 +197,91 @@
     if (waiting.length === 0) {
       return Promise.resolve();
     }
+    return ask("media", "pocketMedia").then((blobs) => {
+      for (const el of waiting) {
+        const blob = blobs[el.getAttribute("src")];
+        if (blob instanceof Blob) {
+          el.setAttribute("src", URL.createObjectURL(blob));
+        }
+      }
+    });
+  }
+
+  /** The app's answer to `post(type)`: the `key` of its next message that has one. */
+  function ask(type, key) {
     return new Promise((resolve) => {
       const onmessage = (event) => {
-        const blobs = event.source === parent ? event.data?.pocketMedia : undefined;
-        if (!blobs) {
+        const value = event.source === parent ? event.data?.[key] : undefined;
+        if (!value) {
           return;
         }
         removeEventListener("message", onmessage);
-        for (const el of waiting) {
-          const blob = blobs[el.getAttribute("src")];
-          if (blob instanceof Blob) {
-            el.setAttribute("src", URL.createObjectURL(blob));
-          }
-        }
-        resolve();
+        resolve(value);
       };
       addEventListener("message", onmessage);
-      post("media");
+      post(type);
     });
+  }
+
+  /** Runs a script from a Blob (a blob: URL of this frame); resolves once it ran or failed. */
+  function runScript(blob) {
+    return new Promise((resolve) => {
+      if (!(blob instanceof Blob)) {
+        resolve();
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = URL.createObjectURL(blob);
+      script.onload = script.onerror = () => resolve();
+      document.head.append(script);
+    });
+  }
+
+  /**
+   * MathJax's font faces point at its fonts folder ("%%URL%%/<file>"); here each points at
+   * `urlOf(file)` instead (when that gives one).
+   */
+  function pointFonts(urlOf) {
+    const faces = window.MathJax?._?.output?.chtml?.fonts?.tex_ts?.TeXFont?.defaultFonts ?? {};
+    for (const face of Object.values(faces)) {
+      if (typeof face?.src === "string") {
+        face.src = face.src.replace(/url\("%%URL%%\/([^"]+)"\)/, (whole, file) => {
+          const url = urlOf(file);
+          return url ? `url("${url}")` : whole;
+        });
+      }
+    }
+  }
+
+  /** MathJax's fonts: blob: URLs of this frame, made from the app's Blobs. */
+  function useFonts(fonts) {
+    const urls = {};
+    for (const [file, blob] of Object.entries(fonts ?? {})) {
+      if (blob instanceof Blob) {
+        urls[file] = URL.createObjectURL(blob);
+      }
+    }
+    pointFonts((file) => urls[file]);
+  }
+
+  /** Anki's MathJax configuration, then MathJax with the app's fonts. */
+  function loadMathJax() {
+    return ask("mathjax", "pocketMathJax").then((files) =>
+      runScript(files.config).then(() => {
+        const config = window.MathJax;
+        if (!config) {
+          return undefined;
+        }
+        config.startup = {
+          ...config.startup,
+          ready: () => {
+            useFonts(files.fonts);
+            window.MathJax.startup.defaultReady();
+          },
+        };
+        return runScript(files.script);
+      }),
+    );
   }
 
   /** Typesets the card's math with Anki's MathJax (`typesetPromise` exists once its start-up is done). */
@@ -234,8 +306,24 @@
     }
   }
 
+  /**
+   * This script as a file (its URL) in a card page of the app before it inlined it (the
+   * app before sw.js, still open when this version was published): that page loads
+   * Anki's MathJax itself, and its CSP allows fonts from the files' folder.
+   */
+  const ownUrl = document.currentScript?.src ?? "";
+
+  /** MathJax for this page: the app's (from its Blobs), or the one an older page loaded. */
+  function startMathJax() {
+    if (ownUrl && window.MathJax?.startup?.promise) {
+      pointFonts((file) => new URL(`js/vendor/mathjax/output/chtml/fonts/woff-v2/${file}`, ownUrl).href);
+      return Promise.resolve();
+    }
+    return loadMathJax();
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
-    Promise.all([loadMedia(), typeset()]).finally(() => {
+    Promise.all([loadMedia(), startMathJax().then(typeset)]).finally(() => {
       scrollToAnswer();
       post("ready");
     });
