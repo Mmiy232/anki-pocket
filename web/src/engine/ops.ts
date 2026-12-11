@@ -12,8 +12,9 @@ export const OPEN = "$open";
 export const MOUNT_OPFS = "$mountOpfs";
 
 /**
- * Starts writing a file under /anki (input = UTF-8 path, e.g. "/anki/import/x.apkg").
- * Parent folders are created; an existing file is replaced. One write at a time.
+ * Starts writing a file in /anki/import (input = UTF-8 path, e.g. "/anki/import/x.apkg";
+ * any other path is refused). Parent folders are created; an existing file is
+ * replaced. One write at a time.
  */
 export const FILE_BEGIN = "$fileBegin";
 
@@ -23,15 +24,16 @@ export const FILE_WRITE = "$fileWrite";
 /** Flushes and closes the file started by FILE_BEGIN. */
 export const FILE_END = "$fileEnd";
 
-/** Removes a file under /anki (input = UTF-8 path). A missing file is not an error. */
+/** Removes a file in /anki/import (input = UTF-8 path; others are refused). A missing file is not an error. */
 export const FILE_REMOVE = "$fileRemove";
 
 /** Debug: output = UTF-8 JSON `{"wasmBytes": n}`, the engine's current WebAssembly memory size. */
 export const MEMORY = "$memory";
 
 /**
- * Removes everything inside a folder under /anki (input = UTF-8 path, e.g. "/anki/import");
- * the folder stays. A missing folder is not an error. Use it only while nothing writes there.
+ * Removes everything inside /anki/import (input = UTF-8 "/anki/import", the only folder
+ * it accepts); the folder stays. A missing folder is not an error. Use it only while
+ * nothing writes there.
  */
 export const DIR_CLEAR = "$dirClear";
 

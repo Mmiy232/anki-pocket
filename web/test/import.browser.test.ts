@@ -174,3 +174,38 @@ test("opening the collection clears leftovers of a crashed import", async ({ pag
   // The collection works after the clean-up.
   expect((await importFile(page, SMALL)).result?.notesAdded).toBe(20);
 });
+
+test("worker file ops cannot touch the collection or its media", async ({ page }) => {
+  await load(page);
+  expect((await importFile(page, SMALL)).result?.notesAdded).toBe(20);
+  const refused = await page.evaluate(async () => {
+    const ops: [string, string][] = [
+      ["$fileBegin", "/anki/collection.anki2"],
+      ["$fileBegin", "/anki/collection.media/قلب.jpg"],
+      ["$fileBegin", "/anki/import/../collection.anki2"],
+      ["$fileRemove", "/anki/collection.anki2"],
+      ["$fileRemove", "/anki/collection.media.db2"],
+      ["$fileRemove", "/anki/collection.media/قلب.jpg"],
+      ["$dirClear", "/anki/collection.media"],
+      ["$dirClear", "/anki"],
+    ];
+    const out: string[] = [];
+    for (const [method, path] of ops) {
+      out.push(`${method} ${path}: ${await window.spike.fileOp(method, path)}`);
+    }
+    return out;
+  });
+  console.log(refused.join("\n"));
+  for (const line of refused) {
+    expect(line).toMatch(/: only (files in )?\/anki\/import/);
+  }
+  // Nothing was touched: the notes and the media are all there.
+  expect(await page.evaluate(() => window.spike.noteCount())).toBe(20);
+  expect(await page.evaluate(() => window.spike.opfsDir("collection.media"))).toContain("قلب.jpg");
+  // The import folder itself still works.
+  expect(await page.evaluate(() => window.spike.fileOp("$fileBegin", "/anki/import/x.apkg"))).toBe("ok");
+  expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual(["x.apkg"]);
+  expect(await page.evaluate(() => window.spike.fileOp("$fileRemove", "/anki/import/x.apkg"))).toBe("ok");
+  expect(await page.evaluate(() => window.spike.fileOp("$dirClear", "/anki/import"))).toBe("ok");
+  expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual([]);
+});

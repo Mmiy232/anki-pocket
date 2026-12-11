@@ -33,8 +33,8 @@ export interface EngineModule {
 
 // Besides backend methods (by name, see methods.json) the worker has its own ops,
 // named in ops.ts: `$open` starts the engine (input = encoded BackendInit), `$mountOpfs`
-// mounts OPFS at /anki, `$file*` write and remove files under /anki, `$memory` reports
-// the engine's memory size.
+// mounts OPFS at /anki, `$file*` write and remove files in /anki/import (and `$dirClear`
+// empties it), `$memory` reports the engine's memory size.
 
 export interface EngineRequest {
   id: number;
@@ -76,17 +76,17 @@ export class EngineHandler {
       }
       switch (req.method) {
         case FILE_BEGIN:
-          return await this.fileBegin(req.id, decodePath(req.input));
+          return await this.fileBegin(req.id, importFilePath(req.input));
         case FILE_WRITE:
           return this.fileWrite(req.id, req.input ?? new Uint8Array());
         case FILE_END:
           return this.fileEnd(req.id);
         case FILE_REMOVE:
-          return await this.fileRemove(req.id, decodePath(req.input));
+          return await this.fileRemove(req.id, importFilePath(req.input));
         case MEMORY:
           return this.memory(req.id);
         case DIR_CLEAR:
-          return await this.dirClear(req.id, decodePath(req.input));
+          return await this.dirClear(req.id, importDirPath(req.input));
         case READ_MEDIA:
           return await this.readMedia(req.id, req.input);
       }
@@ -157,7 +157,7 @@ export class EngineHandler {
   }
 
   /**
-   * Opens `path` (under /anki) for writing, replacing any file there. The bytes go
+   * Opens `path` (in /anki/import) for writing, replacing any file there. The bytes go
    * straight to OPFS through a sync access handle on this Worker: no copy in the
    * engine's memory. WASMFS finds the file later by name, because the OPFS backend
    * looks up names it has not cached in OPFS itself; removing any old file through
@@ -205,7 +205,7 @@ export class EngineHandler {
   }
 
   /**
-   * Removes `path` (under /anki); a missing file is fine. Goes through WASMFS so its
+   * Removes `path` (in /anki/import); a missing file is fine. Goes through WASMFS so its
    * cache stays right; if WASMFS cannot (it fails while it has the file open), the
    * file is removed in OPFS directly.
    */
@@ -228,7 +228,7 @@ export class EngineHandler {
     return { id, ok: true, output: new Uint8Array() };
   }
 
-  /** Removes every entry of the OPFS folder `path` (under /anki); the folder stays. */
+  /** Removes every entry of the OPFS folder `path` (only /anki/import); the folder stays. */
   private async dirClear(id: number, path: string): Promise<EngineResponse> {
     this.mountedModule();
     if (this.writing?.path.startsWith(`${path}/`)) {
@@ -328,12 +328,30 @@ interface SyncAccessHandle {
   close(): void;
 }
 
-/** The input of a `$file*` op: a UTF-8 path under /anki, without "." or ".." parts. */
-function decodePath(input: Uint8Array | undefined): string {
+/**
+ * The only folder the `$file*` and `$dirClear` ops may touch: import copies live here.
+ * Everything else under /anki (collection.anki2 and its WAL, collection.media, the
+ * media DB) is rslib's alone; a stray op there could truncate or delete the collection.
+ */
+const IMPORT_DIR = "/anki/import";
+
+/** The input of a `$file*` op: a UTF-8 path of a file in /anki/import (no "." or ".." parts). */
+function importFilePath(input: Uint8Array | undefined): string {
   const path = new TextDecoder().decode(input ?? new Uint8Array());
   const parts = path.split("/");
-  if (parts[0] !== "" || parts[1] !== "anki" || parts.length < 3 || parts.slice(2).some((p) => !p || p === "." || p === "..")) {
-    throw new Error(`not a file path under /anki: ${JSON.stringify(path)}`);
+  // "/anki/import/a.apkg" -> ["", "anki", "import", "a.apkg"]
+  const inImportDir = parts.slice(0, 3).join("/") === IMPORT_DIR && parts.length >= 4;
+  if (!inImportDir || parts.slice(3).some((p) => !p || p === "." || p === "..")) {
+    throw new Error(`only files in ${IMPORT_DIR} can be written or removed: ${JSON.stringify(path)}`);
+  }
+  return path;
+}
+
+/** The input of `$dirClear`: exactly "/anki/import". */
+function importDirPath(input: Uint8Array | undefined): string {
+  const path = new TextDecoder().decode(input ?? new Uint8Array());
+  if (path !== IMPORT_DIR) {
+    throw new Error(`only ${IMPORT_DIR} can be cleared: ${JSON.stringify(path)}`);
   }
   return path;
 }

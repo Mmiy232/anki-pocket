@@ -5,7 +5,7 @@
 import { ensureIsolation } from "./coi";
 import { call, closeEngine } from "./engine/client";
 import { importPackage, type ImportProgress } from "./engine/importer";
-import { MEMORY } from "./engine/ops";
+import { FILE_BEGIN, FILE_END, MEMORY } from "./engine/ops";
 import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
@@ -191,6 +191,19 @@ function importPickedConcurrently(n: number): Promise<ImportRun[]> {
   return Promise.all(Array.from({ length: n }, () => importPicked()));
 }
 
+/** Test helper: runs one of the Worker's own file ops on `path`; "ok" or the error message. */
+async function fileOp(method: string, path: string): Promise<string> {
+  try {
+    await call(method, new TextEncoder().encode(path));
+    if (method === FILE_BEGIN) {
+      await call(FILE_END);
+    }
+    return "ok";
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 /** Id of the deck with this name (as a string: ids exceed JS's safe integers). */
 async function deckIdByName(name: string): Promise<string> {
   return DeckId.fromBinary(await call("getDeckIdByName", new GenericString({ val: name }).toBinary())).did.toString();
@@ -303,6 +316,7 @@ const spike = {
   reviewAnswerTwice,
   reviewCounts,
   importPickedConcurrently,
+  fileOp,
   kill,
 };
 export type Spike = typeof spike;
