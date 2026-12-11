@@ -11,6 +11,8 @@ const enginePath = fileURLToPath(new URL("../public/engine/anki-wasm.js", import
 // Task 3 replaces these with a generated method map.
 const OPEN_COLLECTION = [3, 0] as const;
 const GET_DECK_NAMES = [7, 13] as const;
+// i18n_resources, from web/src/engine/methods.json (Task 3's generated map).
+const I18N_RESOURCES = [35, 2] as const;
 
 // --- minimal protobuf helpers (enough for this test) ---
 
@@ -166,6 +168,39 @@ describe("anki wasm engine (node)", () => {
     const late = command(m, GET_DECK_NAMES, []);
     expect(late.code).toBe(1);
     expect(errorMessage(late.output)).toBe("CollectionNotOpen");
+  });
+
+  it("engine exposes English translations only", async () => {
+    // A fresh engine per language: a module holds one backend, opened once.
+    async function i18nResources(lang: string, modules: string[]): Promise<{ langs: string[]; resources: string[] }> {
+      const { default: createAnkiEngine } = await import(/* @vite-ignore */ pathToFileURL(enginePath).href);
+      const m: EngineModule = await createAnkiEngine();
+      const [initPtr, initLen] = copyIn(m, stringField(1, lang));
+      expect(m._ap_open(initPtr, initLen)).toBe(1);
+      m._free(initPtr);
+      // I18nResourcesRequest { repeated string modules = 1 } -> generic.Json { bytes json = 1 }
+      const res = command(m, I18N_RESOURCES, modules.flatMap((name) => stringField(1, name)));
+      expect(res.code, errorMessage(res.output)).toBe(0);
+      return JSON.parse(decodeString(decodeFields(res.output), 1));
+    }
+
+    const en = await i18nResources("en", ["studying"]);
+    // "en" maps to the English templates, which back every other language too.
+    expect(en.langs).toEqual(["en", "en-US"]);
+    expect(en.resources.join("")).toContain("studying-again = Again");
+
+    // German is asked for but not bundled: English answers.
+    const de = await i18nResources("de", ["studying"]);
+    expect(de.langs).toEqual(["en-US"]);
+    expect(de.resources.join("")).toContain("studying-again = Again");
+    expect(de.resources.join("")).not.toContain("Nochmal");
+
+    // English stays complete: every module, including the ones Anki's own
+    // pages (deck options, statistics) ask for.
+    const all = (await i18nResources("en", [])).resources.join("");
+    for (const key of ["deck-config-", "statistics-", "scheduling-", "card-stats-", "qt-misc-"]) {
+      expect(all).toContain(key);
+    }
   });
 
   it("ap_open logs why it failed to stderr", async () => {

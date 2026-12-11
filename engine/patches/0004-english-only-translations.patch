@@ -1,0 +1,17 @@
+diff --git a/rslib/i18n/gather.rs b/rslib/i18n/gather.rs
+index b875651..f357d2b 100644
+--- a/rslib/i18n/gather.rs
++++ b/rslib/i18n/gather.rs
+@@ -81,6 +81,12 @@ fn add_translation_root(
+         if ignore_templates && lang == "templates" {
+             continue;
+         }
++        // Anki Pocket: the app is English-only. Skip every translation, so only
++        // the English templates (ftl/core, ftl/qt) are compiled in; asking for
++        // another language falls back to them.
++        if lang != "templates" {
++            continue;
++        }
+         add_folder(map, &entry.path(), repo, &lang);
+     }
+ }
