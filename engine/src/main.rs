@@ -1,6 +1,9 @@
 // Anki Pocket engine: Anki's rslib behind a tiny C ABI for wasm32-unknown-emscripten.
 // License: GNU AGPL, version 3 or later.
 
+use std::ffi::c_char;
+use std::ffi::c_void;
+use std::ffi::CStr;
 use std::sync::Mutex;
 
 use anki::backend::init_backend;
@@ -96,6 +99,53 @@ pub unsafe extern "C" fn ap_free(ptr: *mut u8, len: usize) {
     if !ptr.is_null() {
         drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
     }
+}
+
+// WASMFS (emscripten/wasmfs.h). `backend_t` is an opaque pointer.
+extern "C" {
+    fn wasmfs_create_opfs_backend() -> *mut c_void;
+    fn wasmfs_create_directory(path: *const c_char, mode: u32, backend: *mut c_void) -> i32;
+}
+
+/// Where the OPFS root appears in the engine's file system.
+const OPFS_MOUNT: &CStr = c"/anki";
+
+/// Set once `/anki` is mounted; later calls are no-ops.
+static OPFS_MOUNTED: Mutex<bool> = Mutex::new(false);
+
+/// Mounts the origin private file system (OPFS) root at `/anki`, so files rslib
+/// writes there (the collection, its WAL, the media folder) persist in the browser.
+/// `/anki/collection.anki2` is the file `collection.anki2` in the OPFS root.
+///
+/// Returns 0 when `/anki` is mounted (also when an earlier call mounted it),
+/// 1 when the OPFS backend could not be created, otherwise the errno from
+/// creating the mount point.
+///
+/// Threads: the OPFS backend starts its own pthread and proxies every OPFS call
+/// to it, blocking the caller until that call finishes. So this (and every later
+/// file access under /anki) must not run on the browser's main thread; the engine
+/// runs it on its Web Worker. The worker is the module's main runtime thread and
+/// `PTHREAD_POOL_SIZE` workers are preloaded, so starting that thread does not
+/// wait on the worker's own event loop.
+#[no_mangle]
+pub extern "C" fn ap_mount_opfs() -> u32 {
+    let mut mounted = OPFS_MOUNTED.lock().unwrap_or_else(|e| e.into_inner());
+    if *mounted {
+        return 0;
+    }
+    // SAFETY: plain WASMFS calls; the path is a NUL-terminated static string.
+    let err = unsafe {
+        let backend = wasmfs_create_opfs_backend();
+        if backend.is_null() {
+            return 1;
+        }
+        wasmfs_create_directory(OPFS_MOUNT.as_ptr(), 0o777, backend)
+    };
+    if err != 0 {
+        return err.unsigned_abs();
+    }
+    *mounted = true;
+    0
 }
 
 fn main() {}

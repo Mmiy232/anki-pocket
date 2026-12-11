@@ -18,6 +18,8 @@ export interface EngineModule {
     outLenPtr: number,
   ): number;
   _ap_free(ptr: number, len: number): void;
+  /** Mounts the OPFS root at /anki; 0 = ok. Must run off the browser main thread. */
+  _ap_mount_opfs(): number;
   _malloc(size: number): number;
   _free(ptr: number): void;
   /** The live WebAssembly.Memory (exported by the engine build). */
@@ -27,6 +29,12 @@ export interface EngineModule {
 
 /** `open` starts the engine (input = encoded BackendInit); anything else is a method name. */
 export const OPEN = "$open";
+
+/**
+ * Mounts the OPFS root at /anki (see `ap_mount_opfs` in engine/src/main.rs). No input,
+ * empty output; calling it again is a no-op. Runs on this Worker, never on the page.
+ */
+export const MOUNT_OPFS = "$mountOpfs";
 
 export interface EngineRequest {
   id: number;
@@ -52,12 +60,16 @@ function fail(id: number, message: string, kind = KIND_HOST): EngineResponse {
 export class EngineHandler {
   private module: EngineModule | undefined;
   private opening: Promise<void> | undefined;
+  private opfsChecked = false;
 
   /** Handles one request. Never throws: failures become `ok: false` responses. */
   async handle(req: EngineRequest): Promise<EngineResponse> {
     try {
       if (req.method === OPEN) {
         return await this.open(req);
+      }
+      if (req.method === MOUNT_OPFS) {
+        return await this.mountOpfs(req.id);
       }
       const entry = Object.hasOwn(methodMap, req.method) ? methodMap[req.method] : undefined;
       if (!entry) {
@@ -103,6 +115,27 @@ export class EngineHandler {
     return { id: req.id, ok: true, output: new Uint8Array() };
   }
 
+  private async mountOpfs(id: number): Promise<EngineResponse> {
+    if (!this.module) {
+      return fail(id, "engine not open");
+    }
+    if (typeof this.module._ap_mount_opfs !== "function") {
+      return fail(id, "engine build has no ap_mount_opfs");
+    }
+    if (!this.opfsChecked) {
+      // The WASMFS OPFS backend blocks this thread on every call and does not
+      // always report OPFS failures (some never finish), so check first that this
+      // browser gives a Worker what the backend needs: a sync access handle.
+      await checkOpfs();
+      this.opfsChecked = true;
+    }
+    const code = this.module._ap_mount_opfs();
+    if (code !== 0) {
+      return fail(id, `mounting OPFS at /anki failed (code ${code})`);
+    }
+    return { id, ok: true, output: new Uint8Array() };
+  }
+
   private command(
     id: number,
     m: EngineModule,
@@ -128,6 +161,26 @@ export class EngineHandler {
       m._free(inPtr);
       m._free(outPtrPtr);
     }
+  }
+}
+
+/** Name of the scratch file `checkOpfs` creates and removes in the OPFS root. */
+const OPFS_PROBE = ".anki-pocket-probe";
+
+/** Throws "OPFS unavailable: <browser error>" unless this Worker can open an OPFS sync access handle. */
+async function checkOpfs(): Promise<void> {
+  let root: FileSystemDirectoryHandle | undefined;
+  try {
+    root = await navigator.storage.getDirectory();
+    const file = await root.getFileHandle(OPFS_PROBE, { create: true });
+    const handle = await (file as FileSystemFileHandle & {
+      createSyncAccessHandle(): Promise<{ close(): void }>;
+    }).createSyncAccessHandle();
+    handle.close();
+  } catch (e) {
+    throw new Error(`OPFS unavailable: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
+  } finally {
+    await root?.removeEntry(OPFS_PROBE).catch(() => {});
   }
 }
 

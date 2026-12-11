@@ -3,3 +3,5 @@ node_modules/
 dist/
 .superpowers/
 web/public/engine/
+web/test-results/
+web/playwright-report/

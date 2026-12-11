@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Anki Pocket engine spike</title>
+  </head>
+  <body>
+    <!-- Bare test page for the engine: buttons and a log. Tests drive window.spike. -->
+    <button id="open">Open collection</button>
+    <button id="add">Add note "hello"</button>
+    <button id="answer">Answer first card Good</button>
+    <button id="files">OPFS files</button>
+    <button id="close">Close collection</button>
+    <button id="kill">Kill worker</button>
+    <pre id="log"></pre>
+    <script type="module" src="/src/spike.ts"></script>
+  </body>
+</html>

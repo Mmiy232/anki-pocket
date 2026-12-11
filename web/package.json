@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:node": "vitest run test/*.node.test.ts"
+    "test:node": "vitest run test/*.node.test.ts",
+    "test:browser": "playwright test"
   },
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "^1.10.1",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
