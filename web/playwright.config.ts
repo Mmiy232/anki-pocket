@@ -4,6 +4,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 5179;
+const PAGES_PORT = 5180; // GitHub-Pages-like server without COOP/COEP (test/pages-server.mjs)
 
 export default defineConfig({
   testDir: "test",
@@ -14,13 +15,27 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: `http://localhost:${PORT}` },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    { name: "chromium", testIgnore: "**/pages.*", use: { ...devices["Desktop Chrome"] } },
+    { name: "webkit", testIgnore: "**/pages.*", use: { ...devices["Desktop Safari"] } },
+    // Chromium only: Windows WebKit lacks OPFS sync handles (see storage.browser.test.ts).
+    {
+      name: "pages-chromium",
+      testMatch: "**/pages.browser.test.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${PAGES_PORT}` },
+    },
   ],
-  webServer: {
-    command: `npx vite --port ${PORT} --strictPort`,
-    url: `http://localhost:${PORT}/spike.html`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: `npx vite --port ${PORT} --strictPort`,
+      url: `http://localhost:${PORT}/spike.html`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: `node test/pages-server.mjs ${PAGES_PORT}`,
+      url: `http://localhost:${PAGES_PORT}/anki-pocket/spike.html`,
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+  ],
 });

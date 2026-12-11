@@ -32,3 +32,7 @@ cp "$OUT/anki_wasm.wasm" "$DEST/"
 sed 's/"anki_wasm\.js"/"anki-wasm.js"/g' "$OUT/anki-wasm.js" > "$DEST/anki-wasm.js"
 grep -q '"anki-wasm.js"' "$DEST/anki-wasm.js" || { echo "pthread worker URL not found in glue" >&2; exit 1; }
 ls -la "$DEST"
+# GitHub Pages CI cannot build the engine: keep a committed copy that the Pages build
+# stages into dist/engine (web/scripts/stage-engine.mjs). Commit it after a rebuild.
+mkdir -p "$REPO_ROOT/web/engine-dist"
+cp "$DEST/anki-wasm.js" "$DEST/anki_wasm.wasm" "$REPO_ROOT/web/engine-dist/"

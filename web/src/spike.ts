@@ -2,13 +2,14 @@
 // tests call the same steps through `window.spike`.
 // License: GNU AGPL, version 3 or later.
 
+import { ensureIsolation } from "./coi";
 import { call, closeEngine } from "./engine/client";
 import { importPackage, type ImportProgress } from "./engine/importer";
 import { MEMORY } from "./engine/ops";
 import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
-import { DeckId } from "./engine/proto/anki/decks_pb";
+import { DeckId, DeckNames, GetDeckNamesRequest } from "./engine/proto/anki/decks_pb";
 import { String as GenericString } from "./engine/proto/anki/generic_pb";
 import { AddNoteRequest, AddNoteResponse, AddNotesRequest, AddNotesResponse, Note } from "./engine/proto/anki/notes_pb";
 import { NotetypeId } from "./engine/proto/anki/notetypes_pb";
@@ -313,27 +314,116 @@ declare global {
 window.spike = spike;
 
 const log = document.getElementById("log")!;
+const errorBox = document.getElementById("error")!;
+const statusBox = document.getElementById("status")!;
+const importState = document.getElementById("import-state")!;
+const deckSelect = document.getElementById("deck") as HTMLSelectElement;
+let isolated = window.crossOriginIsolated;
+let engineUp = false;
+
+function describeError(e: unknown): string {
+  return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+}
+let lastError = "";
+function reportError(e: unknown): void {
+  lastError = describeError(e);
+  errorBox.textContent = `last error: ${lastError}`;
+  log.textContent += `failed: ${lastError}\n`;
+}
+window.addEventListener("error", (e) => reportError(e.error ?? e.message));
+window.addEventListener("unhandledrejection", (e) => reportError(e.reason));
+
+const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
+/** Fills the status line: isolation, persistence, storage, engine memory. */
+async function refreshStatus(): Promise<void> {
+  const lines = [`crossOriginIsolated: ${isolated}`];
+  lines.push(`storage persisted: ${await navigator.storage?.persisted?.().catch(() => "?")}`);
+  try {
+    const { usedBytes, quotaBytes } = await storageUsage();
+    lines.push(`storage: ${mb(usedBytes)} of ${mb(quotaBytes)}`);
+  } catch {
+    lines.push("storage: unknown");
+  }
+  lines.push(`engine heap: ${engineUp ? mb(await engineMemory().catch(() => 0)) : "not started"}`);
+  statusBox.textContent = lines.join("\n");
+}
+
+async function refreshDecks(): Promise<void> {
+  const names = DeckNames.fromBinary(await call("getDeckNames", new GetDeckNamesRequest({ skipEmptyDefault: true }).toBinary()));
+  const previous = deckSelect.value;
+  deckSelect.replaceChildren(
+    ...names.entries.map((d) => Object.assign(document.createElement("option"), { value: d.id.toString(), textContent: d.name })),
+  );
+  if (previous) {
+    deckSelect.value = previous;
+  }
+}
+
+/** Opens the collection (once) and marks the engine as running. */
+async function ensureOpen(): Promise<void> {
+  await openCollection();
+  engineUp = true;
+}
+
 function button(id: string, run: () => Promise<unknown> | unknown): void {
   document.getElementById(id)?.addEventListener("click", async () => {
     try {
-      log.textContent += `${id}: ${JSON.stringify(await run())}\n`;
+      const out = await run();
+      if (out !== undefined) {
+        log.textContent += `${id}: ${JSON.stringify(out)}\n`;
+      }
     } catch (e) {
-      log.textContent += `${id} failed: ${e instanceof Error ? e.message : String(e)}\n`;
+      reportError(e);
     }
+    void refreshStatus();
   });
 }
-function reportError(e: unknown): void {
-  log.textContent += `failed: ${e instanceof Error ? e.message : String(e)}\n`;
-}
-button("open", openCollection);
+button("open", async () => {
+  await ensureOpen();
+  await refreshDecks();
+});
 button("add", () => addBasicNote("hello"));
 button("answer", answerFirstGood);
 button("files", opfsFiles);
 button("close", closeCollection);
-button("kill", kill);
-button("import", importPicked);
+button("kill", () => {
+  engineUp = false;
+  kill();
+});
+button("import", async () => {
+  const file = (document.getElementById("apkg") as HTMLInputElement).files?.[0];
+  if (!file) {
+    throw new Error("pick an .apkg file first");
+  }
+  await ensureOpen();
+  importState.textContent = "importing...";
+  const result = await importPackage(file, (p) => {
+    importState.textContent = `${p.phase} ${Math.round((100 * p.done) / Math.max(1, p.total))}%`;
+  });
+  importState.textContent = `done: ${result.notesAdded} added, ${result.notesUpdated} updated`;
+  await refreshDecks();
+});
 button("study", async () => {
-  const name = (document.getElementById("deck") as HTMLInputElement).value;
-  return reviewNext(await deckIdByName(name));
+  await ensureOpen();
+  if (!deckSelect.value) {
+    await refreshDecks();
+  }
+  if (!deckSelect.value) {
+    throw new Error("no deck: import one first");
+  }
+  const shownCard = await reviewNext(deckSelect.value);
+  if (!shownCard) {
+    importState.textContent = "nothing due in this deck";
+  }
 });
 button("show-answer", reviewShowAnswer);
+
+// The page needs cross-origin isolation (SharedArrayBuffer) before the engine can start.
+void (async () => {
+  isolated = await ensureIsolation();
+  if (!isolated) {
+    reportError(new Error("not cross-origin isolated: the engine cannot start"));
+  }
+  await refreshStatus();
+  setInterval(() => void refreshStatus(), 5000);
+})();

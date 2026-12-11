@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "vite build && node scripts/stage-engine.mjs stage",
+    "engine:save": "node scripts/stage-engine.mjs save",
     "test:node": "vitest run test/*.node.test.ts",
     "test:browser": "playwright test"
   },

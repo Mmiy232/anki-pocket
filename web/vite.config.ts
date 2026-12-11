@@ -7,7 +7,10 @@ const isolation = {
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
 
+// BASE is the sub-path of a project Pages site (/anki-pocket/); every URL goes through import.meta.env.BASE_URL.
 export default defineConfig({
+  base: process.env.BASE ?? "/",
+  build: { rollupOptions: { input: { index: "index.html", spike: "spike.html" } } },
   server: { headers: isolation },
   preview: { headers: isolation },
   worker: { format: "es" },

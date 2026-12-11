@@ -4,24 +4,40 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Anki Pocket engine spike</title>
+    <style>
+      body { font: 16px system-ui, sans-serif; margin: 8px; }
+      button, input, select { font: inherit; padding: 10px 12px; margin: 3px 0; }
+      #status { background: #eef; padding: 6px; white-space: pre-wrap; font: 13px ui-monospace, monospace; }
+      #error { color: #b00; white-space: pre-wrap; }
+      #answers button { min-width: 22%; }
+    </style>
   </head>
   <body>
-    <!-- Bare test page for the engine: buttons and a log. Tests drive window.spike. -->
-    <button id="open">Open collection</button>
-    <button id="add">Add note "hello"</button>
-    <button id="answer">Answer first card Good</button>
-    <button id="files">OPFS files</button>
-    <button id="close">Close collection</button>
-    <button id="kill">Kill worker</button>
-    <input type="file" id="apkg" accept=".apkg" />
-    <button id="import">Import picked .apkg</button>
-    <hr />
-    <input id="deck" value="Pocket Small" />
-    <button id="study">Study deck</button>
+    <!-- Spike page: phone-usable controls on top, test/debug controls below. Tests drive window.spike. -->
+    <div id="status">starting...</div>
+    <div id="error"></div>
+    <p>
+      <input type="file" id="apkg" accept=".apkg,application/octet-stream" />
+      <button id="import">Import</button>
+      <span id="import-state"></span>
+    </p>
+    <p>
+      <select id="deck"></select>
+      <button id="study">Next card</button>
+    </p>
     <iframe id="card" sandbox="allow-same-origin" style="display: block; width: 100%; height: 260px; border: 1px solid #999; margin: 8px 0"></iframe>
     <button id="show-answer" disabled>Show answer</button>
     <div id="answers"></div>
-    <pre id="log"></pre>
+    <details>
+      <summary>Debug</summary>
+      <button id="open">Open collection</button>
+      <button id="add">Add note "hello"</button>
+      <button id="answer">Answer first card Good</button>
+      <button id="files">OPFS files</button>
+      <button id="close">Close collection</button>
+      <button id="kill">Kill worker</button>
+      <pre id="log"></pre>
+    </details>
     <script type="module" src="/src/spike.ts"></script>
   </body>
 </html>
