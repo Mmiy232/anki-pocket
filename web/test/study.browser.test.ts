@@ -3,7 +3,8 @@
 // small.apkg = "Pocket Small", 20 new Basic notes, the first `ما هو القلب؟<br><img src="قلب.jpg">`;
 // features.apkg = "Pocket Features", 4 new notes in this order: Arabic, MathJax
 // (`\(x^2\)`), a missing picture, a picture named "café & crème.png" (written
-// `café &amp; crème.png`); nested.apkg has "Pocket Nested::Later" with nothing due.
+// `café &amp; crème.png`); nested.apkg has "Pocket Nested::Later" with nothing due;
+// links.apkg = "Pocket Links": a card with a link, then two with a <meta> refresh.
 // Each test gets a fresh browser context, so the collection starts empty.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,7 @@ const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
 const SMALL = `${TESTDATA}small.apkg`;
 const FEATURES = `${TESTDATA}features.apkg`;
 const NESTED = `${TESTDATA}nested.apkg`;
+const LINKS = `${TESTDATA}links.apkg`;
 
 const CONGRATS = "Congratulations! You have finished this deck for now.";
 
@@ -22,7 +24,7 @@ test.fixme(
 );
 
 test.beforeAll(() => {
-  for (const deck of [SMALL, FEATURES, NESTED]) {
+  for (const deck of [SMALL, FEATURES, NESTED, LINKS]) {
     if (!existsSync(deck)) {
       throw new Error(`${deck} missing: run scripts/make-test-decks.py in WSL (see its header)`);
     }
@@ -273,6 +275,133 @@ test("failed answer keeps the card and retry works", async ({ page }) => {
   await expect(alert).toHaveCount(0);
   // Answered once, with the rating first chosen (Good: learning).
   expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+});
+
+test("a retry after an answer that was saved does not answer twice", async ({ page }) => {
+  // The engine saves the answer, then the call times out (the engine is stopped and
+  // restarted): the app cannot tell, shows the error, and the user taps Try again.
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await showAnswer(page).click();
+  await expectCard(page, "القلب عضلة");
+  await page.evaluate(() => window.__pocket!.failNextCall("answerCard", "", { afterEngine: true, timeout: true }));
+  await answerButton(page, "Good").click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Couldn't save your answer");
+  await expect(page.getByRole("status").filter({ hasText: "Restarting…" })).toBeHidden({ timeout: 60_000 });
+  // It was saved once already.
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+
+  // Try again: not sent a second time, and the user moves on to the next card.
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expectCard(page, "Pocket Small question 1");
+  await expect(alert).toHaveCount(0);
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByTestId("studied-today")).toHaveText(/^Studied 1 card in /);
+});
+
+/** Records the app page's window.open calls (the card frame's links open through it). */
+async function recordOpens(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (window !== window.top) {
+      return;
+    }
+    const opened: string[] = [];
+    (window as unknown as { opened: string[] }).opened = opened;
+    window.open = (url?: string | URL) => {
+      opened.push(String(url));
+      return null;
+    };
+  });
+}
+
+/** Requests of the page (and its frames) to any host but the app's. */
+function outsideRequests(page: Page): string[] {
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if ((url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "localhost") {
+      outside.push(request.url());
+    }
+  });
+  return outside;
+}
+
+test("links and refreshes in a card stay on the card", async ({ page }) => {
+  await recordOpens(page);
+  const outside = outsideRequests(page);
+  await page.context().route(/^https?:\/\/(?!localhost[:/])/, (route) => route.abort());
+  const errors: string[] = [];
+  await openApp(page, errors);
+  await importDeck(page, LINKS);
+  await study(page, "Pocket Links");
+
+  // A link: the card stays; the app opens the link outside (in the browser).
+  await expectCard(page, "Source:");
+  await card(page).getByRole("link", { name: "example.com" }).click();
+  await page.waitForTimeout(500);
+  await expectCard(page, "Source:");
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+    "https://example.com/source",
+  ]);
+  // A tap on the link is not a tap on the card.
+  await expect(showAnswer(page)).toBeVisible();
+  await answerWith(page, "Easy");
+
+  // A <meta> refresh, plain and with an entity: neither leaves the card.
+  for (const text of ["Refresh card", "Encoded refresh card"]) {
+    await expectCard(page, text);
+    await page.waitForTimeout(1_500);
+    await expectCard(page, text);
+    await answerWith(page, "Easy");
+  }
+  await expect(page.getByText(CONGRATS)).toBeVisible();
+  expect(outside).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a card frame navigated away is shown again", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  // However the frame got there, a second page in it is not the card: the app puts the card back.
+  const frame = page.frame({ url: /^about:srcdoc/ })!;
+  await frame.evaluate(() => location.replace("about:blank"));
+  await expectCard(page, "ما هو القلب؟");
+  await expect(card(page).locator("img")).toHaveAttribute("src", /^blob:null\//);
+});
+
+test("messages without the card page's token are ignored", async ({ page }) => {
+  await recordOpens(page);
+  await openApp(page);
+  await importDeck(page, SMALL);
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  const answered = await card(page)
+    .locator("body")
+    .evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          // A page in the frame that is not the app's card page (it has no token).
+          addEventListener("message", (event) => {
+            if (event.data?.pocketMedia) {
+              resolve(true);
+            }
+          });
+          parent.postMessage({ pocketCard: "media" }, "*");
+          parent.postMessage({ pocketCard: "tap" }, "*");
+          parent.postMessage({ pocketCard: "link", href: "https://example.com/x" }, "*");
+          setTimeout(() => resolve(false), 1_000);
+        }),
+    );
+  expect(answered).toBe(false);
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([]);
+  await expect(showAnswer(page)).toBeVisible();
+  await expect(answerButton(page, "Good")).toHaveCount(0);
 });
 
 test("finished deck shows congrats", async ({ page }) => {

@@ -26,6 +26,14 @@ describe("cardDocument", () => {
     expect(page).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
   });
 
+  it("runs the app's frame script first, before the card is parsed (its link guard)", () => {
+    const page = doc();
+    const own = page.indexOf(`<script crossorigin src="${BASE}pocket-card.js"></script>`);
+    expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThan(page.indexOf(`src="${BASE}mathjax.js"`));
+    expect(own).toBeLessThan(page.indexOf("<body"));
+  });
+
   it("fetches every file by CORS (the frame's opaque origin, under the app's COEP)", () => {
     const tags = doc().match(/<(link|script)\b[^>]*>/g)!;
     expect(tags.length).toBe(5);
@@ -60,6 +68,32 @@ describe("cardDocument", () => {
 
   it("keeps pictures waiting for their Blob hidden", () => {
     expect(doc()).toContain(`[src^="${FRAME_MEDIA_PREFIX}"]{visibility:hidden}`);
+  });
+
+  it("gives the page its token, in the head before anything the card brings", () => {
+    const page = doc({ token: "t0k3n" });
+    expect(page).toContain('<meta name="pocket-token" content="t0k3n">');
+    expect(page.indexOf('name="pocket-token"')).toBeLessThan(page.indexOf("<link"));
+    expect(() => doc({ token: 'x"><script>' })).toThrow();
+  });
+
+  it("takes every <meta> out of the card (a refresh would navigate the frame away)", () => {
+    const cases = [
+      '<meta http-equiv="refresh" content="0;url=https://example.com/">',
+      '<META HTTP-EQUIV=refresh CONTENT="0;url=https://example.com/">',
+      '<meta http-equiv="&#114;efresh" content="0;url=https://example.com/">',
+      '<meta/http-equiv="refresh"/content="0;url=https://example.com/">',
+      '<me<meta>ta http-equiv="refresh" content="0;url=https://example.com/">',
+      '<meta content="a>b" http-equiv="refresh">',
+    ];
+    for (const card of cases) {
+      const page = doc({ html: `Front${card}Back` });
+      const body = page.slice(page.indexOf("<body"));
+      expect(body, card).not.toMatch(/<meta/i);
+      expect(body, card).toContain("Front");
+    }
+    // Text about a <metal> or "<meta" in a word is not a tag and stays.
+    expect(doc({ html: "<metal>x</metal>" })).toContain("<metal>x</metal>");
   });
 
   it("keeps the note type's CSS inside its <style>", () => {

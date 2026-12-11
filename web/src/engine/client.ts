@@ -137,10 +137,15 @@ export async function call(
   options: CallOptions = {},
 ): Promise<Uint8Array> {
   try {
-    if (import.meta.env.DEV) {
-      failInjected(method);
+    const injected = import.meta.env.DEV ? injectedFailure(method) : undefined;
+    if (injected && !injected.afterEngine) {
+      throw injectedError(method, injected);
     }
-    return await send({ id: nextId++, method, input }, options.timeoutMs);
+    const output = await send({ id: nextId++, method, input }, options.timeoutMs);
+    if (injected) {
+      throw injectedError(method, injected);
+    }
+    return output;
   } catch (e) {
     if (e instanceof EngineError) {
       for (const listener of callErrorListeners) {
@@ -155,26 +160,40 @@ export async function call(
   }
 }
 
+export interface InjectedFailure {
+  /** Let the call reach the engine (and do its work) first, then fail. */
+  afterEngine?: boolean;
+  /** Fail as client.ts's own timeout does: EngineTimeoutError, and the engine is stopped. */
+  timeout?: boolean;
+}
+
 /** Failures injected by tests (failNextCall), by method. */
-const injectedFailures = new Map<string, string>();
+const injectedFailures = new Map<string, InjectedFailure & { message: string }>();
 
 /**
  * Test hook, on the dev server only (window.__pocket): the next `call` of `method`
- * fails with an EngineError saying `message`, as the engine would, without reaching it.
+ * fails with an EngineError saying `message`, as the engine would; by default without
+ * reaching the engine (see InjectedFailure for the other cases).
  */
-export function failNextCall(method: string, message: string): void {
+export function failNextCall(method: string, message: string, options: InjectedFailure = {}): void {
   if (!import.meta.env.DEV) {
     throw new Error("failNextCall is a test hook of the dev server");
   }
-  injectedFailures.set(method, message);
+  injectedFailures.set(method, { ...options, message });
 }
 
-function failInjected(method: string): void {
-  const message = injectedFailures.get(method);
-  if (message !== undefined) {
-    injectedFailures.delete(method);
-    throw new EngineError(0, message);
+function injectedFailure(method: string): (InjectedFailure & { message: string }) | undefined {
+  const failure = injectedFailures.get(method);
+  injectedFailures.delete(method);
+  return failure;
+}
+
+function injectedError(method: string, failure: InjectedFailure & { message: string }): EngineError {
+  if (failure.timeout) {
+    closeEngine();
+    return new EngineTimeoutError(method, 0);
   }
+  return new EngineError(0, failure.message);
 }
 
 /** Gets every EngineError a `call` rejects with (session.ts restarts an aborted engine from it). */

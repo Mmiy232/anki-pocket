@@ -15,6 +15,11 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3 of those due again today, 2 due in days; 3 still new. The deck's options
     "Pocket Progress" allow 2 new cards a day. Imported with its progress and options
     it shows 2 new, 0 learning, 3 due; without them, 8 new.
+- links.apkg: deck "Pocket Links", 3 Basic notes whose cards try to leave the app (the
+  card frame must stay on the card), new in this order:
+    1. a link: `Source: <a href="https://example.com/source">example.com</a>`
+    2. `Refresh card<meta http-equiv="refresh" content="0;url=https://example.com/refresh">`
+    3. the same with the attribute value written with an entity (`http-equiv="&#114;efresh"`)
 - features.apkg: deck "Pocket Features", 4 Basic notes for the study screen, new in
   this order (front / back):
     1. Arabic: "ما هي الرئة؟" / "الرئة تنقل الأكسجين إلى الدم."
@@ -31,7 +36,7 @@ import copies all of them. Notes have fixed guids, so a re-import matches them.
 Runs in WSL with Anki's Python package in a venv:
     python3 -m venv /root/venv-anki
     /root/venv-anki/bin/pip install anki==26.11 pillow numpy
-    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features]
+    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features|links]
 Same seed, same images: re-running gives the same media bytes.
 """
 
@@ -74,6 +79,13 @@ PROGRESS_NOTES = 8
 PROGRESS_STUDIED = 5  # answered Easy
 PROGRESS_DUE_TODAY = 3  # of the studied ones
 PROGRESS_NEW_PER_DAY = 2
+
+LINKS = "Pocket Links"
+LINKS_NOTES = [
+    ('Source: <a href="https://example.com/source">example.com</a>', "Link answer"),
+    ('Refresh card<meta http-equiv="refresh" content="0;url=https://example.com/refresh">', "Refresh answer"),
+    ('Encoded refresh card<meta http-equiv="&#114;efresh" content="0;url=https://example.com/encoded">', "Encoded answer"),
+]
 
 FEATURES = "Pocket Features"
 FEATURES_IMAGE = "café & crème.png"
@@ -279,6 +291,36 @@ def build_progress(out_dir: Path) -> Path:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def build_basic(out_dir: Path, kind: str, deck_name: str, notes: list[tuple[str, str]]) -> Path:
+    """<kind>.apkg: deck `deck_name` with Basic notes (front, back), no media, no scheduling."""
+    work = Path(tempfile.mkdtemp(prefix=f"ap-deck-{kind}-"))
+    try:
+        col = Collection(str(work / "collection.anki2"))
+        deck_id = col.decks.id(deck_name)
+        basic = col.models.by_name("Basic")
+        for i, (front, back) in enumerate(notes):
+            note = col.new_note(basic)
+            note.guid = f"ap-{kind}-{i:02d}"
+            note["Front"] = front
+            note["Back"] = back
+            col.add_note(note, deck_id)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / f"{kind}.apkg"
+        col.export_anki_package(
+            out_path=str(out),
+            options=ExportAnkiPackageOptions(
+                with_scheduling=False, with_deck_configs=False, with_media=False, legacy=False
+            ),
+            limit=DeckIdLimit(deck_id),
+        )
+        col.close()
+        print(f"{kind}: wrote {out} ({out.stat().st_size} bytes)", flush=True)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def build_features(out_dir: Path, rng: np.random.Generator, jpeg_bpp: float) -> Path:
     """features.apkg: Arabic, MathJax, a missing picture and a non-ASCII picture name."""
     work = Path(tempfile.mkdtemp(prefix="ap-deck-features-"))
@@ -314,7 +356,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     default_out = Path(__file__).resolve().parent.parent / "testdata"
     parser.add_argument("out_dir", nargs="?", type=Path, default=default_out)
-    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features"]))
+    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features", "links"]))
     args = parser.parse_args()
 
     jpeg_bpp = measure_jpeg_bpp(np.random.default_rng(0))
@@ -326,6 +368,8 @@ def main() -> int:
         build_nested(args.out_dir)
     if args.only in (None, "progress"):
         build_progress(args.out_dir)
+    if args.only in (None, "links"):
+        build_basic(args.out_dir, "links", LINKS, LINKS_NOTES)
     if args.only in (None, "features"):
         build_features(args.out_dir, np.random.default_rng(len(DECKS) + 1), jpeg_bpp)
     return 0

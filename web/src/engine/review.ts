@@ -9,6 +9,7 @@
 import { call } from "./client";
 import { READ_MEDIA } from "./ops";
 import { RenderCardResponse, RenderExistingCardRequest, RenderedTemplateNode } from "./proto/anki/card_rendering_pb";
+import { Card, CardId } from "./proto/anki/cards_pb";
 import { DeckId } from "./proto/anki/decks_pb";
 import { StringList } from "./proto/anki/generic_pb";
 import {
@@ -118,12 +119,16 @@ export async function nextCard(deckId: bigint): Promise<ReviewCard | null> {
 /** Answers in flight or done, by card: a second call for the same card must not reach the engine. */
 const answered = new WeakMap<QueuedCard, Promise<void>>();
 
+/** Cards whose answer failed: the engine may have saved it all the same (see `answerNow`). */
+const failedBefore = new WeakSet<QueuedCard>();
+
 /**
  * Answers `card` (a QueuedCard `nextCard` returned): 0 Again, 1 Hard, 2 Good, 3 Easy.
  * A card is answered once: calling again with the same card (a double tap, or a call
  * while the first is still running) sends nothing to the engine and resolves when the
  * first answer has (with its error, if it failed). If the first answer failed the
- * card may be answered again.
+ * card may be answered again; if that failed answer was saved after all (the engine
+ * saved it, then the call timed out), the new call resolves without sending it again.
  */
 export function answer(card: QueuedCard, rating: Rating): Promise<void> {
   const earlier = answered.get(card);
@@ -132,7 +137,10 @@ export function answer(card: QueuedCard, rating: Rating): Promise<void> {
   }
   const run = answerNow(card, rating);
   answered.set(card, run);
-  run.catch(() => answered.delete(card));
+  run.catch(() => {
+    answered.delete(card);
+    failedBefore.add(card);
+  });
   return run;
 }
 
@@ -147,6 +155,12 @@ async function answerNow(card: QueuedCard, rating: Rating): Promise<void> {
     2: states.good,
     3: states.easy,
   };
+  // A failed answer may have reached the engine and been saved before the call failed
+  // (a timeout stops the engine after the fact). Sending it again would be refused
+  // (the card changed since it was queued) or count twice: only send if it was not saved.
+  if (failedBefore.has(card) && (await answeredSince(card.card))) {
+    return;
+  }
   const now = Date.now();
   const taken = Math.min(Math.max(now - (shownAt.get(card) ?? now), 0), MAX_ANSWER_MILLIS);
   const request = new CardAnswer({
@@ -158,6 +172,12 @@ async function answerNow(card: QueuedCard, rating: Rating): Promise<void> {
     millisecondsTaken: taken,
   });
   await call("answerCard", request.toBinary());
+}
+
+/** The card was answered since `queued` (its state when it was queued) was read: its reps went up. */
+async function answeredSince(queued: Card): Promise<boolean> {
+  const now = Card.fromBinary(await call("getCard", new CardId({ cid: queued.id }).toBinary()));
+  return now.reps > queued.reps;
 }
 
 /** Cards left to study today in the deck (and its subdecks), by kind. */

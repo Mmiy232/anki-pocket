@@ -1,26 +1,49 @@
 // Anki Pocket's own script in the card frame (not Anki's; AGPL-3.0-or-later).
-// Runs after Anki's MathJax (see src/app/card-frame.ts): gets the card's media from
-// the app, typesets the card's math, scrolls to the answer as Anki's reviewer does,
-// and tells the app when the card was tapped. The frame has an opaque origin:
-// postMessage is its only way to the app.
+// Runs first in the card page's head, before the card is parsed, so that no link can
+// navigate the frame (see src/app/card-frame.ts). Once the page is parsed and Anki's
+// MathJax has run (DOMContentLoaded comes after deferred scripts) it gets the card's
+// media from the app, typesets the card's math and scrolls to the answer as Anki's
+// reviewer does. It tells the app when the card was tapped. The frame has an opaque
+// origin: postMessage is its only way to the app.
 //
-// Messages to the app: { pocketCard: "media" } (asks for the Blobs of the card's
-// media), { pocketCard: "tap" }, { pocketCard: "ready" } (media in place, math typeset).
-// From the app: { pocketMedia: { [token]: Blob } }.
+// Messages to the app, each with this page's token (<meta name="pocket-token">, which
+// the app checks): { pocketCard: "media" } (asks for the Blobs of the card's media),
+// { pocketCard: "tap" }, { pocketCard: "link", href } (a link the app may open outside),
+// { pocketCard: "ready" } (media in place, math typeset).
+// From the app: { pocketMedia: { [media token]: Blob } }.
 "use strict";
 (() => {
   /** card-frame.ts FRAME_MEDIA_PREFIX: media whose Blob the app gives. */
   const MEDIA_PREFIX = "data:,pocket-media-";
 
-  const post = (type) => parent.postMessage({ pocketCard: type }, "*");
+  const token = document.head.querySelector('meta[name="pocket-token"]')?.getAttribute("content") ?? "";
+  const post = (type, extra) => parent.postMessage({ pocketCard: type, token, ...extra }, "*");
 
-  // A tap on the card, but not on something of its own (a link, a button, a field...).
-  document.addEventListener("click", (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target?.closest("a, button, input, textarea, select, label, summary, audio, video, [onclick]")) {
-      post("tap");
-    }
-  });
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      // A link never navigates this frame (it would leave the card, and reach the
+      // network): the app opens it outside. Links within the card (#...) still work.
+      const link = target?.closest("a, area");
+      if (link) {
+        const raw = link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "";
+        if (!raw.startsWith("#")) {
+          event.preventDefault();
+          const href = typeof link.href === "string" ? link.href : link.href?.baseVal;
+          if (href) {
+            post("link", { href });
+          }
+        }
+        return;
+      }
+      // A tap on the card, but not on something of its own (a button, a field...).
+      if (!target?.closest("button, input, textarea, select, label, summary, audio, video, [onclick]")) {
+        post("tap");
+      }
+    },
+    true,
+  );
 
   /** Puts the card's media in place: blob URLs of this frame, made from the app's Blobs. */
   function loadMedia() {
@@ -72,8 +95,10 @@
     }
   }
 
-  Promise.all([loadMedia(), typeset()]).finally(() => {
-    scrollToAnswer();
-    post("ready");
+  document.addEventListener("DOMContentLoaded", () => {
+    Promise.all([loadMedia(), typeset()]).finally(() => {
+      scrollToAnswer();
+      post("ready");
+    });
   });
 })();

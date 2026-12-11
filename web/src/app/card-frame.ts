@@ -17,6 +17,13 @@
 // frame (Chromium: "Not allowed to load local resource"). So `frameMedia` swaps them
 // for tokens and the frame's script (pocket-card.js) asks the app for the Blobs by
 // postMessage and makes its own blob URLs, which die with the frame's page.
+//
+// Staying on the card: the CSP limits what the page loads, not where the frame goes.
+// The sandbox stops forms, popups and top navigation; pocket-card.js stops links (the
+// app opens them outside); cardDocument takes every <meta> out of the card (a refresh
+// would navigate). Each page gets a random `token` that its script sends with every
+// message: the app answers only the page it rendered last (Study.svelte), and puts the
+// card back if the frame loads anything else.
 
 import { MISSING_MEDIA_SRC } from "../engine/review";
 
@@ -36,6 +43,8 @@ export interface CardDocumentOptions {
   fontScale: number;
   /** Absolute URL of the vendored Anki files, ending in "/" (see `cardAssetsBase`). */
   base: string;
+  /** This page's token (letters, digits, "-"): pocket-card.js sends it with every message. */
+  token?: string;
 }
 
 /** The absolute URL of public/anki/ on this site. */
@@ -56,14 +65,18 @@ export function cardPolicy(base: string): string {
 }
 
 /** A whole page for the card's iframe (its `srcdoc`). */
-export function cardDocument({ html, css, ord, night, fontScale, base }: CardDocumentOptions): string {
+export function cardDocument({ html, css, ord, night, fontScale, base, token = "" }: CardDocumentOptions): string {
   if (!/^https?:\/\/[^\s"'<>;]+\/$/.test(base)) {
     throw new Error(`card assets base must be an absolute http(s) URL ending in "/": ${base}`);
+  }
+  if (!/^[A-Za-z0-9-]*$/.test(token)) {
+    throw new Error(`card page token must be letters, digits and "-": ${token}`);
   }
   const bodyClass = `card card${ord + 1}${night ? " nightMode night_mode" : ""}`;
   return (
     `<!doctype html><html${night ? ' class="night-mode"' : ""}><head><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${cardPolicy(base)}">` +
+    `<meta name="pocket-token" content="${token}">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<link rel="stylesheet" crossorigin href="${base}webview.css">` +
     `<link rel="stylesheet" crossorigin href="${base}reviewer.css">` +
@@ -71,11 +84,28 @@ export function cardDocument({ html, css, ord, night, fontScale, base }: CardDoc
     `<style>html{zoom:${fontScale}}img[src="${MISSING_MEDIA_SRC}"]{display:none!important}` +
     `[src^="${FRAME_MEDIA_PREFIX}"]{visibility:hidden}</style>` +
     `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>` +
+    // Not deferred: its link guard must be in place before the card is parsed.
+    `<script crossorigin src="${base}pocket-card.js"></script>` +
     `<script defer crossorigin src="${base}mathjax.js"></script>` +
     `<script defer crossorigin src="${base}js/vendor/mathjax/tex-chtml-full.js"></script>` +
-    `<script defer crossorigin src="${base}pocket-card.js"></script>` +
-    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${html}</div></body></html>`
+    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutMeta(html)}</div></body></html>`
   );
+}
+
+/**
+ * The card's HTML without any <meta> tag: in a page's body they do nothing a card
+ * needs, and `http-equiv="refresh"` (its value may even be written with entities)
+ * would navigate the frame away. Removed again until none is left, so that taking one
+ * out cannot join the pieces around it into a new one.
+ */
+function withoutMeta(html: string): string {
+  const meta = /<meta(?![a-z0-9-])[^>]*>?/gi;
+  let out = html;
+  for (let before = ""; before !== out; ) {
+    before = out;
+    out = out.replace(meta, "");
+  }
+  return out;
 }
 
 /**

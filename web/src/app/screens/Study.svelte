@@ -6,6 +6,9 @@
   // No answer is ever lost: the card stays on screen until answer() has saved it; if
   // saving fails the error shows with "Try again" and the card stays. When the deck
   // has nothing left, the Congrats screen takes this one's place.
+  // The frame stays on the card (card-frame.ts): its page's messages count only with
+  // the token of the page rendered last, and if the frame loads another page anyway
+  // the card is rendered again.
   import { onMount } from "svelte";
   import { answer, nextCard, type Rating, type ReviewCard } from "../../engine/review";
   import { QueuedCards_Queue } from "../../engine/proto/anki/scheduler_pb";
@@ -40,36 +43,65 @@
   let frame = $state<HTMLIFrameElement>();
   /** The frame's scripts have run for the page shown (MathJax typeset). */
   let ready = $state(false);
+  /** Bumped to render the card's page again: the frame loaded something else. */
+  let renders = $state(0);
+  /** Pages the frame loaded since the card's page was set (more than one: it went elsewhere). */
+  let loads = 0;
+  /** Times the current card's frame went elsewhere; past MAX_STRAYS it is no longer shown. */
+  let strays = $state(0);
+  const MAX_STRAYS = 3;
   /** The screen is gone: late results are dropped (and their media freed). */
   let gone = false;
 
-  /** The side shown, its media as tokens, and the Blobs the frame asks for by them. */
-  const side = $derived(current ? frameMedia(revealed ? current.answerHtml : current.questionHtml, current.media) : undefined);
-  const doc = $derived(
-    current && side
-      ? cardDocument({
-          html: side.html,
-          css: current.css,
-          ord: current.ord,
-          night,
-          fontScale: 1,
-          base: cardAssetsBase(),
-        })
-      : undefined,
-  );
+  /**
+   * The card page in the frame: the side shown (its media as tokens), the Blobs the
+   * frame asks for by them, and the page's own random token.
+   */
+  const page = $derived.by(() => {
+    if (!current) {
+      return undefined;
+    }
+    void renders;
+    const side = frameMedia(revealed ? current.answerHtml : current.questionHtml, current.media);
+    const token = crypto.randomUUID();
+    const doc = cardDocument({
+      html: side.html,
+      css: current.css,
+      ord: current.ord,
+      night,
+      fontScale: 1,
+      base: cardAssetsBase(),
+      token,
+    });
+    return { doc, token, blobs: side.blobs };
+  });
   const counts = $derived(current?.counts);
   const queue = $derived(current?.card.queue);
 
   $effect(() => {
-    void doc;
+    void page;
     ready = false;
+    loads = 0;
   });
+
+  /** The frame loaded a page: the card's (the first after it was set), or another one. */
+  function onframeload(): void {
+    loads++;
+    if (loads > 1) {
+      console.warn("the card frame left the card; showing it again");
+      strays++;
+      if (strays <= MAX_STRAYS) {
+        renders++;
+      }
+    }
+  }
 
   /** Puts `next` on screen (frees the card shown before), or the Congrats screen if null. */
   function show(next: ReviewCard | null): void {
     const before = current;
     current = next ?? undefined;
     revealed = false;
+    strays = 0;
     busy = false;
     before?.release();
     if (!next) {
@@ -136,19 +168,38 @@
     return theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   }
 
-  /** Messages of the card frame (public/anki/pocket-card.js). */
+  /**
+   * Messages of the card page (public/anki/pocket-card.js): only from our frame, with
+   * the token of the page rendered last (a page the frame went to has none).
+   */
   function onmessage(event: MessageEvent): void {
-    if (!frame || event.source !== frame.contentWindow) {
+    const data = event.data as { pocketCard?: unknown; token?: unknown; href?: unknown } | null;
+    if (!frame || event.source !== frame.contentWindow || !page || data?.token !== page.token) {
       return;
     }
-    const type = (event.data as { pocketCard?: unknown } | null)?.pocketCard;
+    const type = data.pocketCard;
     if (type === "media") {
-      // An opaque origin: "*" is the only target that reaches it. It is our frame (source checked above).
-      frame.contentWindow?.postMessage({ pocketMedia: side?.blobs ?? {} }, "*");
+      // An opaque origin: "*" is the only target that reaches it (the token says it is our page).
+      frame.contentWindow?.postMessage({ pocketMedia: page.blobs }, "*");
     } else if (type === "tap") {
       reveal();
+    } else if (type === "link") {
+      openLink(data.href);
     } else if (type === "ready") {
       ready = true;
+    }
+  }
+
+  /** A link of the card opens outside the app (Safari), if it is a web link. */
+  function openLink(href: unknown): void {
+    let url: URL;
+    try {
+      url = new URL(String(href));
+    } catch {
+      return;
+    }
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      window.open(url.href, "_blank", "noopener,noreferrer");
     }
   }
 
@@ -208,14 +259,17 @@
   </div>
 
   <div class="card-area">
-    {#if doc}
+    {#if page && strays > MAX_STRAYS}
+      <p class="stray">This card keeps opening another page, so it can't be shown.</p>
+    {:else if page}
       <iframe
         bind:this={frame}
         data-testid="card-frame"
         data-ready={ready ? "" : undefined}
         title="Card"
         sandbox="allow-scripts"
-        srcdoc={doc}
+        srcdoc={page.doc}
+        onload={onframeload}
       ></iframe>
     {:else if !failure}
       <div class="loading"><Spinner label="Loading the card" /></div>
@@ -328,6 +382,14 @@
     border: 0;
     background: transparent;
     color-scheme: normal;
+  }
+
+  .stray {
+    margin: 0;
+    padding: 22vh 32px 0;
+    text-align: center;
+    font: 400 15px/20px var(--font);
+    color: var(--label-secondary);
   }
 
   .loading {
