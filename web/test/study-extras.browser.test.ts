@@ -76,6 +76,24 @@ function card(page: Page): FrameLocator {
 async function expectCard(page: Page, text: string | RegExp): Promise<void> {
   await expect(card(page).locator("#qa")).toContainText(text);
   await expect(page.locator("[data-testid=card-frame][data-ready]")).toBeAttached();
+  await settled(page);
+}
+
+/**
+ * Waits until nothing on the app's screen moves (the Study screen's 380 ms slide-in, the
+ * tab bar sliding away). A click in the card frame needs it: Playwright checks that the
+ * element is still within the frame, not that the frame is still, so a click during the
+ * slide lands beside a link (a tap on the card, which shows the answer).
+ */
+async function settled(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
 }
 
 function showAnswer(page: Page): Locator {
