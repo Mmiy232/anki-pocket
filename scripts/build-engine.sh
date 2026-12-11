@@ -9,14 +9,19 @@ source "$REPO_ROOT/scripts/env.sh"
 bash "$REPO_ROOT/scripts/apply-patches.sh"
 
 # protoc comes from apt.
-export PROTOC="${PROTOC:-$(command -v protoc)}"
+if [ -z "${PROTOC:-}" ]; then
+  PROTOC="$(command -v protoc || true)"
+fi
+[ -n "$PROTOC" ] || { echo "protoc not found (apt install protobuf-compiler, or set PROTOC)" >&2; exit 1; }
+export PROTOC
 # One descriptor-set path for both builds of anki_proto (host build-dependency and
 # wasm). Without it rslib's build script looks under the wasm target dir, which the
 # wasm anki_proto build may not have written yet.
 export DESCRIPTORS_BIN="$CARGO_TARGET_DIR/anki_descriptors.bin"
 
 cd "$REPO_ROOT/engine"
-cargo +nightly build --release "$@"
+# The nightly is pinned by engine/rust-toolchain.toml (do not use +nightly here).
+cargo build --release "$@"
 
 OUT="$CARGO_TARGET_DIR/wasm32-unknown-emscripten/release"
 DEST="$REPO_ROOT/web/public/engine"

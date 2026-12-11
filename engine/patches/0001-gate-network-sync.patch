@@ -168,10 +168,10 @@ index d0ef2ce..ec10bd1 100644
          let mut web_client = self.web_client.lock().unwrap();
 diff --git a/rslib/src/backend/offline.rs b/rslib/src/backend/offline.rs
 new file mode 100644
-index 0000000..07ab0a9
+index 0000000..e9ded86
 --- /dev/null
 +++ b/rslib/src/backend/offline.rs
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,125 @@
 +// Copyright: Anki Software, LLC and contributors
 +// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 +
@@ -206,16 +206,18 @@ index 0000000..07ab0a9
 +        not_supported()
 +    }
 +
++    /// Nothing ever syncs in this build, so the status is always "inactive".
 +    fn media_sync_status(&self) -> Result<MediaSyncStatusResponse> {
-+        not_supported()
++        Ok(Default::default())
 +    }
 +
++    /// Nothing to abort: a no-op, so callers that always abort on exit work.
 +    fn abort_sync(&self) -> Result<()> {
-+        not_supported()
++        Ok(())
 +    }
 +
 +    fn abort_media_sync(&self) -> Result<()> {
-+        not_supported()
++        Ok(())
 +    }
 +
 +    fn sync_login(

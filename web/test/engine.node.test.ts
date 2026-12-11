@@ -146,4 +146,25 @@ describe("anki wasm engine (node)", () => {
       .map((f) => decodeString(decodeFields(f.value as Uint8Array), 2));
     expect(deckNames).toContain("Default");
   });
+
+  it("refuses commands before ap_open and a second ap_open", async () => {
+    const { default: createAnkiEngine } = await import(/* @vite-ignore */ pathToFileURL(enginePath).href);
+    const m: EngineModule = await createAnkiEngine();
+
+    // No backend yet: a distinct, decodable error.
+    const early = command(m, GET_DECK_NAMES, []);
+    expect(early.code).toBe(1);
+    expect(errorMessage(early.output)).toBe("engine not open");
+
+    const [initPtr, initLen] = copyIn(m, stringField(1, "en"));
+    expect(m._ap_open(initPtr, initLen)).toBe(1);
+    // A backend exists: ap_open refuses instead of replacing it.
+    expect(m._ap_open(initPtr, initLen)).toBe(0);
+    m._free(initPtr);
+
+    // The first backend is still the one answering (and it has no collection open).
+    const late = command(m, GET_DECK_NAMES, []);
+    expect(late.code).toBe(1);
+    expect(errorMessage(late.output)).toBe("CollectionNotOpen");
+  });
 });
