@@ -20,8 +20,9 @@
 //
 // Staying on the card: the CSP limits what the page loads, not where the frame goes.
 // The sandbox stops forms, popups and top navigation; pocket-card.js stops links (the
-// app opens them outside); cardDocument takes every <meta> out of the card (a refresh
-// would navigate). Each page gets a random `token` that its script sends with every
+// app opens them outside; in-card "#" links it scrolls to itself); cardDocument takes
+// every <meta> out of the card (a refresh would navigate) and every <base> (it would
+// turn an in-card link into one to another site), and the CSP forbids <base> too. Each page gets a random `token` that its script sends with every
 // message: the app answers only the page it rendered last (Study.svelte), and puts the
 // card back if the frame loads anything else.
 
@@ -61,6 +62,7 @@ export function cardPolicy(base: string): string {
     `style-src 'unsafe-inline' ${base}`,
     `font-src blob: data: ${base}`,
     `script-src ${base}`,
+    "base-uri 'none'",
   ].join("; ");
 }
 
@@ -88,22 +90,23 @@ export function cardDocument({ html, css, ord, night, fontScale, base, token = "
     `<script crossorigin src="${base}pocket-card.js"></script>` +
     `<script defer crossorigin src="${base}mathjax.js"></script>` +
     `<script defer crossorigin src="${base}js/vendor/mathjax/tex-chtml-full.js"></script>` +
-    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutMeta(html)}</div></body></html>`
+    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutMetaAndBase(html)}</div></body></html>`
   );
 }
 
 /**
- * The card's HTML without any <meta> tag: in a page's body they do nothing a card
- * needs, and `http-equiv="refresh"` (its value may even be written with entities)
- * would navigate the frame away. Removed again until none is left, so that taking one
- * out cannot join the pieces around it into a new one.
+ * The card's HTML without any <meta> or <base> tag: in a page's body they do nothing a
+ * card needs. `<meta http-equiv="refresh">` (its value may even be written with
+ * entities) would navigate the frame away, and `<base href>` would make an in-card
+ * link ("#x") point to another site. Removed again until none is left, so that taking
+ * one out cannot join the pieces around it into a new one.
  */
-function withoutMeta(html: string): string {
-  const meta = /<meta(?![a-z0-9-])[^>]*>?/gi;
+function withoutMetaAndBase(html: string): string {
+  const tags = /<(?:meta|base)(?![a-z0-9-])[^>]*>?/gi;
   let out = html;
   for (let before = ""; before !== out; ) {
     before = out;
-    out = out.replace(meta, "");
+    out = out.replace(tags, "");
   }
   return out;
 }

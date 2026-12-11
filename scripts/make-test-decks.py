@@ -15,11 +15,14 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3 of those due again today, 2 due in days; 3 still new. The deck's options
     "Pocket Progress" allow 2 new cards a day. Imported with its progress and options
     it shows 2 new, 0 learning, 3 due; without them, 8 new.
-- links.apkg: deck "Pocket Links", 3 Basic notes whose cards try to leave the app (the
+- links.apkg: deck "Pocket Links", 5 Basic notes whose cards try to leave the app (the
   card frame must stay on the card), new in this order:
     1. a link: `Source: <a href="https://example.com/source">example.com</a>`
     2. `Refresh card<meta http-equiv="refresh" content="0;url=https://example.com/refresh">`
     3. the same with the attribute value written with an entity (`http-equiv="&#114;efresh"`)
+    4. `Base card<base href="https://example.com/base/"><a href="#x">Jump</a>` and `<p id="x">`:
+       an in-card link that a <base> would turn into a link to another site
+    5. `Bare anchor card <a>Plain</a>`: an <a> without href is text (a tap on it is a tap)
 - features.apkg: deck "Pocket Features", 4 Basic notes for the study screen, new in
   this order (front / back):
     1. Arabic: "ما هي الرئة؟" / "الرئة تنقل الأكسجين إلى الدم."
@@ -85,6 +88,8 @@ LINKS_NOTES = [
     ('Source: <a href="https://example.com/source">example.com</a>', "Link answer"),
     ('Refresh card<meta http-equiv="refresh" content="0;url=https://example.com/refresh">', "Refresh answer"),
     ('Encoded refresh card<meta http-equiv="&#114;efresh" content="0;url=https://example.com/encoded">', "Encoded answer"),
+    ('Base card<base href="https://example.com/base/"><a href="#x">Jump</a><p id="x">Target</p>', "Base answer"),
+    ("Bare anchor card <a>Plain</a>", "Bare answer"),
 ]
 
 FEATURES = "Pocket Features"

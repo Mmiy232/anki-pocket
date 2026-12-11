@@ -18,22 +18,43 @@
 
   const token = document.head.querySelector('meta[name="pocket-token"]')?.getAttribute("content") ?? "";
   const post = (type, extra) => parent.postMessage({ pocketCard: type, token, ...extra }, "*");
+  const XLINK = "http://www.w3.org/1999/xlink";
+
+  const withoutHash = (href) => href.split("#")[0];
+
+  /** Scrolls this frame (only) to the card's element named by `hash` ("#x"), or to the top. */
+  function scrollToFragment(hash) {
+    let id = hash.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      // keep it as written
+    }
+    const element = id ? (document.getElementById(id) ?? document.getElementsByName(id)[0]) : undefined;
+    window.scrollTo(0, element ? element.getBoundingClientRect().top + window.scrollY : 0);
+  }
 
   document.addEventListener(
     "click",
     (event) => {
       const target = event.target instanceof Element ? event.target : null;
       // A link never navigates this frame (it would leave the card, and reach the
-      // network): the app opens it outside. Links within the card (#...) still work.
+      // network): a link within the card is scrolled to here, any other the app opens
+      // outside. An <a> without href is no link: a tap on it is a tap on the card.
       const link = target?.closest("a, area");
-      if (link) {
-        const raw = link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "";
-        if (!raw.startsWith("#")) {
-          event.preventDefault();
-          const href = typeof link.href === "string" ? link.href : link.href?.baseVal;
-          if (href) {
-            post("link", { href });
-          }
+      const raw = link?.getAttribute("href") ?? link?.getAttributeNS(XLINK, "href") ?? null;
+      if (link && raw !== null) {
+        event.preventDefault();
+        let url;
+        try {
+          url = new URL(raw, document.baseURI);
+        } catch {
+          return;
+        }
+        if (withoutHash(url.href) === withoutHash(document.baseURI)) {
+          scrollToFragment(url.hash);
+        } else {
+          post("link", { href: url.href });
         }
         return;
       }

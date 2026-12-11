@@ -50,7 +50,7 @@ describe("cardDocument", () => {
     expect(page).toContain(`content="${cardPolicy(BASE)}"`);
     expect(cardPolicy(BASE)).toBe(
       `default-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline' ${BASE}; ` +
-        `font-src blob: data: ${BASE}; script-src ${BASE}`,
+        `font-src blob: data: ${BASE}; script-src ${BASE}; base-uri 'none'`,
     );
   });
 
@@ -94,6 +94,23 @@ describe("cardDocument", () => {
     }
     // Text about a <metal> or "<meta" in a word is not a tag and stays.
     expect(doc({ html: "<metal>x</metal>" })).toContain("<metal>x</metal>");
+  });
+
+  it("takes every <base> out of the card (it would make an in-card link leave it)", () => {
+    const cases = [
+      '<base href="https://example.com/">',
+      '<BASE HREF=https://example.com/>',
+      '<base/href="https://example.com/">',
+      '<ba<base>se href="https://example.com/">',
+      '<base<meta>  href="https://example.com/">',
+    ];
+    for (const card of cases) {
+      const page = doc({ html: `Front${card}<a href="#x">x</a>` });
+      const body = page.slice(page.indexOf("<body"));
+      expect(body, card).not.toMatch(/<base(?![a-z])/i);
+      expect(body, card).toContain('<a href="#x">x</a>');
+    }
+    expect(doc({ html: "<basefont>x" })).toContain("<basefont>x");
   });
 
   it("keeps the note type's CSS inside its <style>", () => {

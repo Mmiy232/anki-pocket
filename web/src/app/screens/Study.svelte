@@ -190,7 +190,7 @@
     }
   }
 
-  /** A link of the card opens outside the app (Safari), if it is a web link. */
+  /** A link of the card opens outside the app (Safari), if it is a web link to another site. */
   function openLink(href: unknown): void {
     let url: URL;
     try {
@@ -198,7 +198,7 @@
     } catch {
       return;
     }
-    if (url.protocol === "https:" || url.protocol === "http:") {
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.origin !== location.origin) {
       window.open(url.href, "_blank", "noopener,noreferrer");
     }
   }

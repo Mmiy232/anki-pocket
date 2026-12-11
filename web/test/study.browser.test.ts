@@ -4,7 +4,8 @@
 // features.apkg = "Pocket Features", 4 new notes in this order: Arabic, MathJax
 // (`\(x^2\)`), a missing picture, a picture named "café & crème.png" (written
 // `café &amp; crème.png`); nested.apkg has "Pocket Nested::Later" with nothing due;
-// links.apkg = "Pocket Links": a card with a link, then two with a <meta> refresh.
+// links.apkg = "Pocket Links": a card with a link, two with a <meta> refresh, one with a
+// <base href> to another site and an in-card "#x" link, one with an <a> without href.
 // Each test gets a fresh browser context, so the collection starts empty.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -358,7 +359,30 @@ test("links and refreshes in a card stay on the card", async ({ page }) => {
     await expectCard(page, text);
     await answerWith(page, "Easy");
   }
+
+  // A <base href> to another site and an in-card link "#x": the link stays in the card
+  // (no new page in the frame: the mark set on this one is still there).
+  await expectCard(page, "Base card");
+  await card(page)
+    .locator("body")
+    .evaluate(() => ((window as unknown as { mark: number }).mark = 1));
+  await card(page).getByRole("link", { name: "Jump" }).click();
+  await page.waitForTimeout(1_000);
+  expect(await card(page).locator("body").evaluate(() => (window as unknown as { mark?: number }).mark)).toBe(1);
+  await expectCard(page, "Base card");
+  await expect(showAnswer(page)).toBeVisible();
+  await answerWith(page, "Easy");
+
+  // An <a> without href is not a link: a tap on it shows the answer.
+  await expectCard(page, "Bare anchor card");
+  await card(page).getByText("Plain").click();
+  await expectCard(page, "Bare answer");
+  await answerButton(page, "Easy").click();
+
   await expect(page.getByText(CONGRATS)).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+    "https://example.com/source",
+  ]);
   expect(outside).toEqual([]);
   expect(errors).toEqual([]);
 });
