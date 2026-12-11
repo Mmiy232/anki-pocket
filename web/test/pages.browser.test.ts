@@ -1,7 +1,8 @@
 // GitHub Pages simulation: the site is built with BASE=/anki-pocket/ and served
 // WITHOUT COOP/COEP headers (test/pages-server.mjs). Only the service worker (sw.js)
 // can isolate the page. Offline use and updates: offline.browser.test.ts.
-// The app is the index (/anki-pocket/); the engine spike stays at spike.html.
+// The app is the index (/anki-pocket/); the engine spike stays at spike.html?debug (plain
+// spike.html sends the live site's Home Screen icon on to the app).
 // Run: npx playwright test pages
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
@@ -17,7 +18,7 @@ test("sub-path site becomes cross-origin isolated, imports a deck and answers a 
   const raw = await page.request.get("/anki-pocket/spike.html");
   expect(raw.headers()["cross-origin-opener-policy"]).toBeUndefined();
 
-  await page.goto("/anki-pocket/spike.html"); // first visit: registers the SW and reloads once
+  await page.goto("/anki-pocket/spike.html?debug"); // first visit: registers the SW and reloads once
   await page.waitForFunction(() => window.crossOriginIsolated === true, undefined, { timeout: 30_000 });
   await expect(page.locator("#status")).toContainText("crossOriginIsolated: true");
   // Exactly one reload happened, not a loop.

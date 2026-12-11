@@ -8,8 +8,10 @@
 //   a       this build, as `npm run build` makes it (vite build, engine, precache manifest)
 //   b       a copy of a with one change (<meta name="pocket-build" content="b"> in
 //           index.html), its precache manifest written again: a new version
-//   legacy  the app at LEGACY_COMMIT, the last one before sw.js: it registers coi-sw.js,
-//           as the app on the user's iPhone does (built once, kept while the commit is the same)
+//   legacy  the site at LEGACY_COMMIT, what is live on GitHub Pages and on the user's iPhone:
+//           index.html only refreshes to spike.html (the Home Screen icon opens spike.html),
+//           which coi-sw.js isolates; with that commit's own engine (built once, kept while
+//           the commit is the same)
 // Control (outside the site's path):
 //   GET /__pages/serve/<a|b|legacy>   serve that build from now on (a at start)
 //   GET /__pages/network/<on|off>     off: drop every connection to the site, like no network
@@ -38,8 +40,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const repo = join(root, "..");
 const base = "/anki-pocket/";
 const port = Number(process.argv[2] ?? 5180);
-/** The last commit whose app is isolated by coi-sw.js alone (no sw.js, no cache). */
-const LEGACY_COMMIT = "afc7e4bad565f3bbb3c53cde0c1b06444bc0b7a2";
+/** The live site (Phase 1, origin/main): the engine spike, isolated by coi-sw.js alone (no sw.js, no cache). */
+const LEGACY_COMMIT = "8bd155552cc9427059bb4b4a097299c099fa55d2";
 
 const builds = {
   a: join(root, "dist-pages"),
@@ -99,7 +101,13 @@ if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== LEGACY_COMMIT) {
     stdio: "inherit",
     env,
   });
-  stageEngine(builds.legacy);
+  // Its own engine (the one live then), from its engine-dist/.
+  const engine = join(builds.legacy, "engine");
+  mkdirSync(engine, { recursive: true });
+  const engineFiles = execFileSync("git", ["ls-tree", "-z", "--name-only", `${LEGACY_COMMIT}:web/engine-dist`], { cwd: repo });
+  for (const name of engineFiles.toString("utf8").split("\0").filter(Boolean)) {
+    writeFileSync(join(engine, name), execFileSync("git", ["show", `${LEGACY_COMMIT}:web/engine-dist/${name}`], { cwd: repo, maxBuffer: 256 << 20 }));
+  }
   writeFileSync(stamp, LEGACY_COMMIT);
 }
 

@@ -4,6 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Anki Pocket engine spike</title>
+    <script>
+      // The live Phase 1 site's index only refreshed to this page, so a Home Screen icon
+      // added from it opens spike.html. In the built site this page sends it on to the
+      // app (same origin: same storage; the app then registers sw.js), unless the URL
+      // asks for the spike with ?debug. Inline, so it works before any bundle loads and
+      // while coi-sw.js still controls the page. The dev server keeps the spike (tests).
+      if ("%PROD%" === "true" && !new URLSearchParams(location.search).has("debug")) {
+        location.replace("%BASE_URL%");
+      }
+    </script>
     <style>
       body { font: 16px system-ui, sans-serif; margin: 8px; }
       button, input, select { font: inherit; padding: 10px 12px; margin: 3px 0; }

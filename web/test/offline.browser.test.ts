@@ -4,8 +4,9 @@
 //   a       this build (npm run build: vite build, engine, precache manifest)
 //   b       the same with one change (index.html has <meta name="pocket-build" content="b">),
 //           so its sw.js has another build hash: a new version
-//   legacy  the app as it was before sw.js (commit LEGACY_COMMIT in pages-server.mjs),
-//           isolated by coi-sw.js, which is live on the user's iPhone
+//   legacy  the live site, before sw.js (commit LEGACY_COMMIT in pages-server.mjs): its
+//           index only refreshes to spike.html, which coi-sw.js isolates; the user's
+//           Home Screen icon opens spike.html
 // `/__pages/network/off` makes the server drop every connection (with the browser
 // context offline too), so nothing can come from the network. `/__pages/stale/<mode>`
 // plays a CDN edge that still has build a's index.html while serving build b: "always",
@@ -415,69 +416,53 @@ test("an evicted cache is filled again by itself", async ({ page, context, reque
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
 });
 
-test("a phone on coi-sw.js moves to sw.js without losing isolation or reloading on Study", async ({ page, context, request }) => {
-  const errors: string[] = [];
-  // The app as it is on the phone today: isolated by coi-sw.js.
-  await serve(request, "legacy");
-  await openApp(page, errors);
-  expect(await controller(page)).toMatch(/\/anki-pocket\/coi-sw\.js$/);
-  await importDeck(page, FEATURES);
-  await study(page, "Pocket Features");
-  await expectCard(page, "ما هي الرئة؟");
-  await mark(page);
+/** The page the user's Home Screen icon opens: added from the live site, whose index only refreshes to it. */
+const ICON = "/anki-pocket/spike.html";
 
-  // This build is published while the phone studies: nothing happens to the open page,
-  // and its next cards still render (its card frame now gets this build's files from
-  // the server: the MathJax card is typeset with MathJax's font).
-  await serve(request, "a");
-  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.update());
-  await page.waitForTimeout(2_000);
-  expect(await stillMarked(page)).toBe(true);
-  await answerWith(page, "Easy");
-  await expectCard(page, /x/);
-  await expect(card(page).locator("mjx-container")).toHaveCount(1);
-  await expect
-    .poll(() =>
-      card(page)
-        .locator("body")
-        .evaluate(async () => {
-          await document.fonts.ready;
-          return [...document.fonts].some((f) => f.family.includes("MJXTEX") && f.status === "loaded");
-        }),
-    )
-    .toBe(true);
-  expect(await stillMarked(page)).toBe(true);
-  await backToDecks(page);
-
-  // The next launch gets this build (coi-sw.js only passes the network through). It
-  // registers sw.js, which precaches and takes over by itself, with no reload, while
-  // the user is already studying.
-  await page.reload();
+/** Opens the Home Screen icon's page (spike.html sends it on to the app, replacing itself). */
+async function openIcon(page: Page): Promise<void> {
+  await page.goto(ICON, { waitUntil: "commit" });
+  await expect(page).toHaveURL(/\/anki-pocket\/$/, { timeout: 60_000 });
   await decksShown(page);
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
-  await mark(page);
-  await study(page, "Pocket Features");
-  await expectCard(page, /x/);
+}
+
+test("the Home Screen icon of the live site (spike.html on coi-sw.js) opens the app and moves to sw.js", async ({ page, context, request }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // What is live today (LEGACY_COMMIT): the icon opens spike.html, isolated by coi-sw.js.
+  // (The user has no decks there: keeping that collection is not this test's concern.)
+  await serve(request, "legacy");
+  await page.goto(ICON);
+  await page.waitForFunction(() => window.crossOriginIsolated === true, undefined, { timeout: 60_000 });
+  await expect(page.locator("#status")).toContainText("crossOriginIsolated: true");
+  expect(await controller(page)).toMatch(/\/anki-pocket\/coi-sw\.js$/);
+
+  // This build is published. The icon still opens spike.html (coi-sw.js passes the
+  // network through): it sends the user on to the app.
+  await serve(request, "a");
+  await openIcon(page);
+  // The app registers sw.js, which precaches and takes over: the only worker left.
   await controlledBySw(page);
-  expect(await stillMarked(page)).toBe(true);
-  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
-  await expect(page.getByRole("button", { name: BANNER })).toHaveCount(0);
-  await answerWith(page, "Good");
-  await expectCard(page, /./);
-  expect(await stillMarked(page)).toBe(true);
   const registrations = await page.evaluate(async () =>
     (await navigator.serviceWorker.getRegistrations()).map((r) => r.active?.scriptURL ?? ""),
   );
   expect(registrations).toHaveLength(1);
   expect(registrations[0]).toMatch(/\/anki-pocket\/sw\.js$/);
-  await backToDecks(page);
   await expect(page.getByRole("button", { name: BANNER })).toHaveCount(0);
+  await importDeck(page, FEATURES);
+  await expect(count(page, "Pocket Features", "new")).toHaveText(/^4 new$/);
 
-  // From now on it opens offline, isolated, with both answers kept.
+  // From now on the icon opens offline too: the app, isolated, with its decks.
   await network(context, request, false);
-  await page.reload();
-  await decksShown(page);
-  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
-  await expect(count(page, "Pocket Features", "new")).toHaveText(/^2 new$/);
+  await openIcon(page);
+  await expect(count(page, "Pocket Features", "new")).toHaveText(/^4 new$/);
   expect(errors).toEqual([]);
+});
+
+test("spike.html?debug still opens the engine spike", async ({ page }) => {
+  await page.goto(`${ICON}?debug`);
+  await page.waitForFunction(() => window.crossOriginIsolated === true, undefined, { timeout: 60_000 });
+  await expect(page.locator("#status")).toContainText("crossOriginIsolated: true");
+  expect(new URL(page.url()).pathname).toBe(ICON);
 });
