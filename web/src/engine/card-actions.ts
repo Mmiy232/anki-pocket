@@ -1,10 +1,12 @@
 // What the Study screen's menu and Undo button do to a card: Anki's own operations,
-// each one undoable step in the engine (as in Anki's reviewer).
+// each one undoable step in the engine (as in Anki's reviewer) — but only if it changed
+// something: the engine keeps no undo step for an operation that changed nothing, so
+// each change returns how many cards or notes it changed.
 // License: GNU AGPL, version 3 or later.
 
 import { call } from "./client";
 import { CardId, SetFlagRequest } from "./proto/anki/cards_pb";
-import { OpChangesAfterUndo, UndoStatus } from "./proto/anki/collection_pb";
+import { OpChangesAfterUndo, OpChangesWithCount, UndoStatus } from "./proto/anki/collection_pb";
 import { Note, NoteId } from "./proto/anki/notes_pb";
 import { BuryOrSuspendCardsRequest, BuryOrSuspendCardsRequest_Mode } from "./proto/anki/scheduler_pb";
 import { CardStatsResponse } from "./proto/anki/stats_pb";
@@ -34,9 +36,13 @@ export async function undo(): Promise<string | null> {
   return result.operation;
 }
 
-/** Sets the card's flag (0 clears it). */
-export async function setFlag(cardId: bigint, flag: Flag): Promise<void> {
-  await call("setFlag", new SetFlagRequest({ cardIds: [cardId], flag }).toBinary());
+/** Sets the card's flag (0 clears it); returns how many cards changed (0: it had that flag). */
+export async function setFlag(cardId: bigint, flag: Flag): Promise<number> {
+  return counted(await call("setFlag", new SetFlagRequest({ cardIds: [cardId], flag }).toBinary()));
+}
+
+function counted(output: Uint8Array): number {
+  return OpChangesWithCount.fromBinary(output).count;
 }
 
 /** The note has the tag "marked" (as Anki compares tags: case-insensitively). */
@@ -52,25 +58,31 @@ export async function toggleMark(noteId: bigint): Promise<boolean> {
   return marked;
 }
 
-/** Marks (adds the tag "marked") or unmarks the note. Doing it twice changes nothing more. */
-export async function setMarked(noteId: bigint, marked: boolean): Promise<void> {
+/**
+ * Marks (adds the tag "marked") or unmarks the note; returns how many notes changed
+ * (0: it was so already). Doing it twice changes nothing more.
+ */
+export async function setMarked(noteId: bigint, marked: boolean): Promise<number> {
   const request = new NoteIdsAndTagsRequest({ noteIds: [noteId], tags: MARKED_TAG }).toBinary();
-  await call(marked ? "addNoteTags" : "removeNoteTags", request);
+  return counted(await call(marked ? "addNoteTags" : "removeNoteTags", request));
 }
 
-/** Buries cards until tomorrow: `ids` are card ids (scope "card") or note ids (scope "note": all their cards). */
-export async function bury(ids: bigint[], scope: Scope): Promise<void> {
-  await buryOrSuspend(ids, scope, BuryOrSuspendCardsRequest_Mode.BURY_USER);
+/**
+ * Buries cards until tomorrow: `ids` are card ids (scope "card") or note ids (scope
+ * "note": all their cards). Returns how many cards changed.
+ */
+export async function bury(ids: bigint[], scope: Scope): Promise<number> {
+  return buryOrSuspend(ids, scope, BuryOrSuspendCardsRequest_Mode.BURY_USER);
 }
 
-/** Suspends cards (out of study until unsuspended): `ids` as for `bury`. */
-export async function suspend(ids: bigint[], scope: Scope): Promise<void> {
-  await buryOrSuspend(ids, scope, BuryOrSuspendCardsRequest_Mode.SUSPEND);
+/** Suspends cards (out of study until unsuspended): `ids` as for `bury`. Returns how many cards changed. */
+export async function suspend(ids: bigint[], scope: Scope): Promise<number> {
+  return buryOrSuspend(ids, scope, BuryOrSuspendCardsRequest_Mode.SUSPEND);
 }
 
-async function buryOrSuspend(ids: bigint[], scope: Scope, mode: BuryOrSuspendCardsRequest_Mode): Promise<void> {
+async function buryOrSuspend(ids: bigint[], scope: Scope, mode: BuryOrSuspendCardsRequest_Mode): Promise<number> {
   const request = new BuryOrSuspendCardsRequest(scope === "card" ? { cardIds: ids, mode } : { noteIds: ids, mode });
-  await call("buryOrSuspendCards", request.toBinary());
+  return counted(await call("buryOrSuspendCards", request.toBinary()));
 }
 
 /** Anki's card info: added, reviews, lapses, intervals, the review log... */

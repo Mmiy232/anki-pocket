@@ -158,6 +158,86 @@ test("undo restores the previous card and counts", async ({ page }) => {
   expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 0, reviewCount: 0 });
 });
 
+test("a menu choice that changes nothing gives Undo nothing to undo", async ({ page }) => {
+  // The import is on the engine's undo stack; the study screen must never reach it.
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, HEART);
+  const undo = page.getByRole("button", { name: "Undo" });
+  // "No Flag" on a card without a flag, then the flag it already has: no change either time.
+  await menu(page, "No Flag");
+  await menu(page, "Red Flag");
+  await expect(undo).toBeEnabled();
+  await menu(page, "Red Flag");
+  await undo.click();
+  await expect(page.getByTestId("card-flag")).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+  // Mark, then unmark: two changes, undone one by one.
+  await menu(page, "Mark Note");
+  await menu(page, "Unmark Note");
+  await undo.click();
+  await expect(page.getByTestId("card-marked")).toBeVisible();
+  await undo.click();
+  await expect(page.getByTestId("card-marked")).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+  await page.waitForTimeout(300);
+  await expect(undo).toBeDisabled();
+  expect(await engineCounts(page, id)).toEqual({ newCount: 20, learnCount: 0, reviewCount: 0 });
+  await backToDecks(page);
+  await expect(deckRow(page, "Pocket Small")).toBeVisible();
+});
+
+test("undo after a flag, a bury and a suspend brings the card back", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, HEART);
+  const undo = page.getByRole("button", { name: "Undo" });
+
+  await menu(page, "Blue Flag");
+  await expect(page.getByTestId("card-flag")).toHaveAttribute("data-flag", "4");
+  await undo.click();
+  await expect(page.getByTestId("card-flag")).toHaveCount(0);
+  await expectCard(page, HEART);
+
+  await menu(page, "Bury Card");
+  await expectCard(page, "Pocket Small question 1");
+  await undo.click();
+  await expectCard(page, HEART);
+  await expect.poll(() => shownCounts(page)).toBe("20/0/0");
+
+  await menu(page, "Suspend Note");
+  await expectCard(page, "Pocket Small question 1");
+  await undo.click();
+  await expectCard(page, HEART);
+  expect(await engineCounts(page, id)).toEqual({ newCount: 20, learnCount: 0, reviewCount: 0 });
+  await expect(undo).toBeDisabled();
+});
+
+test("an undo that timed out after the engine undid it is not sent again", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, HEART);
+  await answerWith(page, "Good");
+  await expectCard(page, "Pocket Small question 1");
+  const undo = page.getByRole("button", { name: "Undo" });
+  // The engine undoes the answer, then the call times out (the engine restarts).
+  await page.evaluate(() => window.__pocket!.failNextCall("undo", "", { afterEngine: true, timeout: true }));
+  await undo.click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Couldn't undo");
+  await expect(page.getByRole("status").filter({ hasText: "Restarting…" })).toBeHidden({ timeout: 60_000 });
+  expect(await engineCounts(page, id)).toEqual({ newCount: 20, learnCount: 0, reviewCount: 0 });
+  // Try again shows where the collection is; nothing more is undone (the import stays).
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expectCard(page, HEART);
+  await expect(alert).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+  expect(await engineCounts(page, id)).toEqual({ newCount: 20, learnCount: 0, reviewCount: 0 });
+});
+
 test("flag shows on the card and persists", async ({ page }) => {
   await openApp(page);
   await importDeck(page, SMALL);
@@ -376,8 +456,9 @@ test("tap zones answer when enabled and do nothing when disabled", async ({ page
   await openApp(page);
   await importDeck(page, SMALL);
   const frame = page.getByTestId("card-frame");
-  /** Taps the card at `fraction` of its width, half-way down. */
+  /** Taps the card at `fraction` of its width, half-way down (after the answer side's 300 ms grace). */
   const tap = async (fraction: number) => {
+    await page.waitForTimeout(350);
     const box = (await frame.boundingBox())!;
     await page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
   };
@@ -417,9 +498,16 @@ test("tap zones answer when enabled and do nothing when disabled", async ({ page
   await tap(0.5);
   await expectCard(page, "Pocket Small question 2");
   expect(await engineCounts(page, id)).toEqual({ newCount: 18, learnCount: 2, reviewCount: 0 });
-  // The left third is Again (on the question side any tap shows the answer).
-  await tap(0.15);
+  // A double tap on the question shows the answer, without answering it unseen.
+  {
+    const box = (await frame.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  }
   await expectCard(page, "answer 2");
+  await page.waitForTimeout(400);
+  await expect(answerButton(page, "Good")).toBeVisible();
+  expect(await engineCounts(page, id)).toEqual({ newCount: 18, learnCount: 2, reviewCount: 0 });
+  // The left third is Again.
   await tap(0.15);
   await expectCard(page, "Pocket Small question 3");
   expect(await engineCounts(page, id)).toEqual({ newCount: 17, learnCount: 3, reviewCount: 0 });

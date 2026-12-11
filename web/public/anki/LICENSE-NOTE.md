@@ -16,6 +16,7 @@ file of the same Anki 26.11 build, as Anki's build has no separate MathJax licen
 | `mathjax.js` | `js/mathjax.js` (Anki's MathJax configuration) | `loader.paths.mathjax` points next to this file instead of `/_anki/js/vendor/mathjax`; `loader.versionWarnings` off (no "No version information" console warning per card) |
 | `js/vendor/mathjax/tex-chtml-full.js` | `js/vendor/mathjax/tex-chtml-full.js` (MathJax 3.2.2) | none |
 | `js/vendor/mathjax/output/chtml/fonts/woff-v2/*.woff` | same path | none |
+| `js/vendor/mathjax/LICENSE` | — (MathJax's licence, Apache-2.0; its terms copied from the licence file of the Anki 26.11 build) | added here |
 
 Only what MathJax needs to typeset TeX in CommonHTML is here: the combined component
 and its fonts (it fetches only the fonts a card uses). Left out on purpose:

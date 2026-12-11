@@ -86,7 +86,7 @@
   </List>
   <List
     header="Study"
-    footer="With tap zones, a tap on the left third of the card answers Again, on the right third Good, and in the middle it shows the answer, then answers Good."
+    footer="On the question, a tap anywhere on the card shows the answer. With tap zones on, a tap on the answer answers it: the left third Again, anywhere else Good."
   >
     <SwitchRow label="Tap Zones" checked={settings.tapZones} onchange={(on) => (settings.tapZones = on)} />
     <SwitchRow label="Show Intervals" checked={settings.showIntervals} onchange={(on) => (settings.showIntervals = on)} />

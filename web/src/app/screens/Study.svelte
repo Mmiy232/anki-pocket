@@ -12,7 +12,8 @@
   //
   // Extras (Task 6): Undo undoes the last thing done on this screen (an answer, a flag,
   // a mark, a bury or suspend) and shows its card again; it never reaches further back
-  // (the import before, say). More opens the card menu (CardMenu.svelte): the flag shows
+  // (the import before, say: study-undo.ts keeps the count and checks the engine's next
+  // undo is the screen's own). More opens the card menu (CardMenu.svelte): the flag shows
   // as a coloured strip along the card's top, a marked note as a star. Sounds play in
   // the app (sound.ts): the question's when the card shows, the answer's on reveal, and
   // the card's play buttons replay one. With tap zones on (Settings), a tap on the card's
@@ -36,6 +37,7 @@
   import { nav } from "../nav.svelte";
   import { settings } from "../settings.svelte";
   import { sound } from "../sound";
+  import { StudyUndo } from "../study-undo";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import NavBar from "../ui/NavBar.svelte";
@@ -84,9 +86,15 @@
    * Changes made on this screen that Undo may take back, one engine undo step each. Undo
    * goes no further: what was done before (an import...) is not this screen's to undo.
    */
-  let steps = 0;
+  const history = new StudyUndo();
   /** What Undo would undo (the engine's name for it), or null: Undo is disabled. */
   let undoable = $state<string | null>(null);
+  /**
+   * When the answer side's page was ready: taps on it count from TAP_GRACE_MS later, so
+   * that a double tap on the question shows the answer without answering it unseen.
+   */
+  let answerReadyAt: number | undefined;
+  const TAP_GRACE_MS = 300;
 
   /**
    * The card page in the frame: the side shown (its media as tokens), the Blobs the
@@ -137,6 +145,7 @@
     sound.stop();
     current = next ?? undefined;
     revealed = false;
+    answerReadyAt = undefined;
     strays = 0;
     busy = false;
     before?.release();
@@ -165,15 +174,26 @@
     sound.play(tags.flatMap((tag) => (tag.kind === "sound" && tag.url ? [tag.url] : [])));
   }
 
-  /** Reads whether Undo has something of this screen's to undo. */
-  async function refreshUndo(): Promise<void> {
+  /** The engine's next undo (null: nothing), or undefined if it could not be read. */
+  async function engineUndo(): Promise<string | null | undefined> {
     try {
-      const name = steps > 0 ? await canUndo() : null;
-      if (!gone) {
-        undoable = steps > 0 ? name : null;
-      }
+      return await canUndo();
     } catch (e) {
       console.warn("could not read the undo status:", e);
+      return undefined;
+    }
+  }
+
+  /** A change of this screen was saved, changing `changed` cards or notes: Undo may take it back. */
+  async function record(changed: number): Promise<void> {
+    history.record(changed, changed > 0 ? ((await engineUndo()) ?? null) : null);
+  }
+
+  /** Reads whether Undo has something of this screen's to undo. */
+  async function refreshUndo(): Promise<void> {
+    const name = history.count > 0 ? await engineUndo() : null;
+    if (!gone) {
+      undoable = name === undefined ? null : history.offer(name);
     }
   }
 
@@ -199,6 +219,7 @@
   function reveal(): void {
     if (current && !revealed && !busy && !failure) {
       revealed = true;
+      answerReadyAt = undefined;
       playAll(current.answerAv);
     }
   }
@@ -223,26 +244,46 @@
       }
       return;
     }
-    steps++;
+    await record(1);
     if (!gone) {
       await load();
     }
   }
 
-  /** Undoes the last change made on this screen; its card shows again (on its question side). */
+  /**
+   * Undoes the last change made on this screen; its card shows again (on its question
+   * side). The engine's next undo is checked again first. If the undo fails, it may still
+   * have happened (a timeout): the status is read again (study-undo.ts), and Try again
+   * only shows where the collection is, without undoing anything more.
+   */
   async function undoLast(): Promise<void> {
-    if (busy || failure || steps === 0 || undoable === null) {
+    if (busy || failure || undoable === null) {
       return;
     }
     busy = true;
+    const next = await engineUndo();
+    if (gone) {
+      return;
+    }
+    if (next === undefined || history.offer(next) === null) {
+      undoable = null;
+      busy = false;
+      return;
+    }
     sound.stop();
     try {
-      await undo();
-      steps--;
+      const undone = await undo();
+      if (undone === null) {
+        history.failed(null);
+      } else {
+        history.undone();
+      }
     } catch (e) {
+      history.failed(await engineUndo());
       if (!gone) {
+        undoable = null;
         busy = false;
-        failure = { title: "Couldn't undo", message: messageOf(e), retry: retryAfter(() => void undoLast()) };
+        failure = { title: "Couldn't undo", message: messageOf(e), retry: retryAfter(() => void load()) };
       }
       return;
     }
@@ -264,14 +305,15 @@
    * change is set, not toggled, so Try again after a change that was saved changes nothing.
    * `leaves`: the card goes (bury, suspend): the next card loads.
    */
-  async function change(what: string, run: (card: ReviewCard) => Promise<void>, leaves = false): Promise<void> {
+  async function change(what: string, run: (card: ReviewCard) => Promise<number>, leaves = false): Promise<void> {
     const card = current;
     if (!card || busy || failure) {
       return;
     }
     busy = true;
+    let changed: number;
     try {
-      await run(card);
+      changed = await run(card);
     } catch (e) {
       if (!gone) {
         busy = false;
@@ -283,7 +325,7 @@
       }
       return;
     }
-    steps++;
+    await record(changed);
     if (gone) {
       return;
     }
@@ -296,21 +338,27 @@
   }
 
   function chooseFlag(next: Flag): void {
+    if (next === flag) {
+      // The card has that flag already: nothing to change (and nothing for Undo).
+      return;
+    }
     void change("flag the card", async (card) => {
-      await setFlag(card.card.card!.id, next);
+      const changed = await setFlag(card.card.card!.id, next);
       if (current === card) {
         flag = next;
       }
+      return changed;
     });
   }
 
   function toggleMark(): void {
     const want = !marked;
     void change(want ? "mark the note" : "unmark the note", async (card) => {
-      await setMarked(card.card.card!.noteId, want);
+      const changed = await setMarked(card.card.card!.noteId, want);
       if (current === card) {
         marked = want;
       }
+      return changed;
     });
   }
 
@@ -320,7 +368,7 @@
       async (card) => {
         sound.stop();
         const ids = [scope === "card" ? card.card.card!.id : card.card.card!.noteId];
-        await (kind === "bury" ? bury(ids, scope) : suspend(ids, scope));
+        return kind === "bury" ? bury(ids, scope) : suspend(ids, scope);
       },
       true,
     );
@@ -335,13 +383,14 @@
   /**
    * A tap on the card: shows the answer; with tap zones on, a tap on the answer side
    * answers, Again on the left third and Good elsewhere. `x`: where across the card (0–1).
+   * The answer side takes taps only from TAP_GRACE_MS after its page is ready.
    */
   function tapped(x: unknown): void {
     if (!revealed) {
       reveal();
       return;
     }
-    if (!settings.tapZones) {
+    if (!settings.tapZones || answerReadyAt === undefined || performance.now() - answerReadyAt < TAP_GRACE_MS) {
       return;
     }
     const at = typeof x === "number" && x >= 0 && x <= 1 ? x : 0.5;
@@ -391,6 +440,9 @@
       openLink(data.href);
     } else if (type === "ready") {
       ready = true;
+      if (revealed) {
+        answerReadyAt = performance.now();
+      }
     }
   }
 
