@@ -14,6 +14,17 @@ export class EngineError extends Error {
   }
 }
 
+/**
+ * A call that did not finish within its `timeoutMs`; the engine was stopped. Callers
+ * test for it with `instanceof`, not by the message (engine errors can mention timeouts).
+ */
+export class EngineTimeoutError extends EngineError {
+  constructor(method: string, timeoutMs: number) {
+    super(-1, `${method} did not finish within ${timeoutMs} ms; the engine was stopped`);
+    this.name = "EngineTimeoutError";
+  }
+}
+
 /** Carries requests to an EngineHandler (a Web Worker in the browser) and brings responses back. */
 export interface Transport {
   request(req: EngineRequest): Promise<EngineResponse>;
@@ -167,7 +178,7 @@ async function send(req: EngineRequest, timeoutMs?: number): Promise<Uint8Array>
 function requestWithTimeout(t: Transport, req: EngineRequest, timeoutMs: number): Promise<EngineResponse> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new EngineError(-1, `${req.method} did not finish within ${timeoutMs} ms; the engine was stopped`));
+      reject(new EngineTimeoutError(req.method, timeoutMs));
       if (transport === t) {
         closeEngine();
       }

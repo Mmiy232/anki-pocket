@@ -20,7 +20,15 @@ for (const name of readdirSync(join(root, "engine-dist"))) {
   copyFileSync(join(root, "engine-dist", name), join(root, out, "engine", name));
 }
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json" };
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".wasm": "application/wasm",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
+  ".png": "image/png",
+};
 createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (!url.pathname.startsWith(base)) {

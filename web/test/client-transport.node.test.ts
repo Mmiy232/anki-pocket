@@ -2,7 +2,7 @@
 // outside a browser, a Worker transport whose messages cannot be deserialized or that
 // is stopped with requests in flight, and calls that time out.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { call, closeEngine, EngineError, openEngine } from "../src/engine/client";
+import { call, closeEngine, EngineError, EngineTimeoutError, openEngine } from "../src/engine/client";
 import type { EngineRequest, EngineResponse } from "../src/engine/worker";
 
 afterEach(() => {
@@ -76,6 +76,9 @@ describe("engine client edge cases (node)", () => {
     const error = await call("$mountOpfs", undefined, { timeoutMs: 50 }).catch((e) => e);
     expect(error).toBeInstanceOf(EngineError);
     expect((error as EngineError).message).toContain("$mountOpfs did not finish within 50 ms");
+    // A typed marker, so callers need not match the message text.
+    expect(error).toBeInstanceOf(EngineTimeoutError);
+    expect((error as EngineTimeoutError).name).toBe("EngineTimeoutError");
     expect(terminated).toBe(1);
     // The engine is gone: later calls fail at once, and openEngine() would start a new one.
     await expect(call("getDeckNames")).rejects.toThrow("engine not open");

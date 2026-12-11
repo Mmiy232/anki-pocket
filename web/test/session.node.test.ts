@@ -59,13 +59,17 @@ function failure(req: EngineRequest, message: string): EngineResponse {
   return { id: req.id, ok: false, kind: -1, message };
 }
 
-/** A fake LockManager: grants the lock (held until the callback's promise settles) or reports it taken. */
-function fakeLocks(available: boolean) {
+/**
+ * A fake LockManager: grants the lock (held until the callback's promise settles) or
+ * reports it taken. `available` may be a function of the request number (from 1).
+ */
+function fakeLocks(available: boolean | ((request: number) => boolean)) {
   const requests: { name: string; ifAvailable: boolean }[] = [];
   const locks = {
     request(name: string, options: { ifAvailable: boolean }, callback: (lock: unknown) => unknown): Promise<unknown> {
       requests.push({ name, ifAvailable: options.ifAvailable });
-      return Promise.resolve(callback(available ? { name, mode: "exclusive" } : null));
+      const free = typeof available === "function" ? available(requests.length) : available;
+      return Promise.resolve(callback(free ? { name, mode: "exclusive" } : null));
     },
   };
   return { locks, requests };
@@ -128,10 +132,58 @@ describe("startSession (node)", () => {
     expect(engines.started()).toHaveLength(2);
   });
 
+  it("does not retry an engine error that only mentions a timeout", async () => {
+    // Not client.ts's open timeout (an EngineTimeoutError): e.g. SQLite's busy timeout.
+    const engines = fakeEngines((req) =>
+      req.method === "openCollection" ? failure(req, "statement timeout exceeded") : undefined,
+    );
+    const { locks } = fakeLocks(true);
+    const state = await session.startSession({ locks, engine: engines.options, backoffMs: 1 });
+    expect(state).toEqual({ kind: "failed", message: "statement timeout exceeded" });
+    expect(engines.started()).toHaveLength(1);
+  });
+
+  it("can be called again after failed and succeed", async () => {
+    let broken = true;
+    const engines = fakeEngines((req) =>
+      broken && req.method === "openCollection" ? failure(req, "the collection file is corrupt") : undefined,
+    );
+    const { locks, requests } = fakeLocks(true);
+    const first = await session.startSession({ locks, engine: engines.options, backoffMs: 1 });
+    expect(first).toEqual({ kind: "failed", message: "the collection file is corrupt" });
+    await expect(client.call("getDeckNames")).rejects.toThrow("engine not open");
+    broken = false;
+    expect(await session.startSession({ locks, engine: engines.options, backoffMs: 1 })).toEqual({ kind: "ready" });
+    await expect(client.call("getDeckNames")).resolves.toEqual(new Uint8Array());
+    expect(requests).toHaveLength(1); // the lock was kept: not asked for again
+    expect(engines.started()).toHaveLength(2);
+  });
+
+  it("waits briefly for a lock that a closed page still holds", async () => {
+    // iOS: the lock of a page that was just killed or reloaded lingers a moment.
+    const engines = fakeEngines();
+    const { locks, requests } = fakeLocks((request) => request >= 3);
+    const state = await session.startSession({ locks, engine: engines.options, backoffMs: 1, lockWaitMs: 1000, lockPollMs: 5 });
+    expect(state).toEqual({ kind: "ready" });
+    expect(requests).toHaveLength(3);
+    expect(engines.started()).toHaveLength(1);
+  });
+
+  it("gives up on the lock after lockWaitMs with other-tab", async () => {
+    const engines = fakeEngines();
+    const { locks, requests } = fakeLocks(false);
+    const began = Date.now();
+    const state = await session.startSession({ locks, engine: engines.options, lockWaitMs: 60, lockPollMs: 10 });
+    expect(state).toEqual({ kind: "other-tab" });
+    expect(Date.now() - began).toBeGreaterThanOrEqual(50);
+    expect(requests.length).toBeGreaterThan(1);
+    expect(engines.started()).toHaveLength(0);
+  });
+
   it("second holder gets other-tab", async () => {
     const engines = fakeEngines();
     const { locks } = fakeLocks(false);
-    const state = await session.startSession({ locks, engine: engines.options, backoffMs: 1 });
+    const state = await session.startSession({ locks, engine: engines.options, backoffMs: 1, lockWaitMs: 0 });
     expect(state).toEqual({ kind: "other-tab" });
     // It never started an engine, so the collection was not opened here.
     expect(engines.started()).toHaveLength(0);
@@ -202,6 +254,20 @@ describe("restartEngine (node)", () => {
     await expect(client.call("getDeckNames", undefined, { timeoutMs: 20 })).rejects.toThrow("did not finish within");
     expect((await done).kind).toBe("restarted");
     expect(engines.started()).toHaveLength(2);
+  });
+
+  it("an engine error that only mentions a timeout does not restart the engine", async () => {
+    const engines = fakeEngines((req) =>
+      req.method === "answerCard" ? failure(req, "database busy timeout; query timed out") : undefined,
+    );
+    const { locks } = fakeLocks(true);
+    await session.startSession({ locks, engine: engines.options, backoffMs: 1 });
+    const events: string[] = [];
+    session.onEngineRestart((e) => events.push(e.kind));
+    await expect(client.call("answerCard")).rejects.toThrow("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toEqual([]);
+    expect(engines.started()).toHaveLength(1);
   });
 
   it("restartEngine closes the engine and opens a new one", async () => {

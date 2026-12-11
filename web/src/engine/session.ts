@@ -5,15 +5,17 @@
 // - Ownership: one tab at a time may open the collection (two engines writing one
 //   SQLite file on OPFS would fight over its handles). The owner holds the Web Lock
 //   LOCK_NAME for the page's life; a tab that cannot get it gets "other-tab" and never
-//   starts an engine.
+//   starts an engine. The lock of a page iOS just killed or reloaded can linger for a
+//   moment, so a taken lock is asked for again for a short while (lockWaitMs) first.
 // - Retry: after iOS kills or reloads the app, the old engine Worker can hold the
 //   collection's OPFS handles for a moment, and opening fails (locked, busy, EACCES)
 //   or hangs (the open timeout). Such failures are retried on a fresh engine.
 // - Restart: with a fixed thread pool, running out of threads aborts the engine
-//   ("Aborted(...)") and it stays aborted. A call failing that way, or with the open
-//   timeout (the engine was stopped), restarts it once, through `restartEngine`.
+//   ("Aborted(...)") and it stays aborted. A call failing that way, or with client.ts's
+//   timeout (an EngineTimeoutError: the engine was stopped), restarts it once, through
+//   `restartEngine`.
 
-import { closeEngine, EngineError, onCallError, openEngine, type OpenOptions } from "./client";
+import { closeEngine, EngineError, EngineTimeoutError, onCallError, openEngine, type OpenOptions } from "./client";
 import { openCollection } from "./storage";
 
 export { NotAnkiPackageError } from "./importer";
@@ -21,6 +23,8 @@ export { NotAnkiPackageError } from "./importer";
 export const LOCK_NAME = "anki-pocket-engine";
 const DEFAULT_RETRIES = 5;
 const DEFAULT_BACKOFF_MS = 300;
+const DEFAULT_LOCK_WAIT_MS = 1500;
+const DEFAULT_LOCK_POLL_MS = 250;
 
 export type SessionState = { kind: "ready" } | { kind: "other-tab" } | { kind: "failed"; message: string };
 
@@ -42,6 +46,10 @@ export interface LockRequester {
 export interface SessionOptions {
   /** Web Lock that marks the owner tab. Default LOCK_NAME. */
   lockName?: string;
+  /** How long a taken lock is asked for again before "other-tab" (a closed page's lock lingers). Default 1500 ms. */
+  lockWaitMs?: number;
+  /** Wait between those asks. Default 250 ms. */
+  lockPollMs?: number;
   /** Retries of an open that failed because the files were busy or it timed out. Default 5. */
   retries?: number;
   /** Wait before the first retry; it doubles for each next one. Default 300 ms. */
@@ -88,7 +96,8 @@ async function start(options: SessionOptions): Promise<SessionState> {
   if (!settings) {
     const name = options.lockName ?? LOCK_NAME;
     try {
-      if (!(await takeLock(options.locks ?? defaultLocks(), name))) {
+      const wait = { waitMs: options.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, pollMs: options.lockPollMs ?? DEFAULT_LOCK_POLL_MS };
+      if (!(await takeLockWithin(options.locks ?? defaultLocks(), name, wait))) {
         return { kind: "other-tab" };
       }
     } catch (e) {
@@ -166,9 +175,9 @@ function stopsEngine(error: EngineError): boolean {
   return error.message.includes("Aborted(") || isTimeout(error);
 }
 
-/** client.ts's timeout message: "<method> did not finish within <n> ms; the engine was stopped". */
+/** client.ts's own timeout (the engine was stopped), not an engine error that mentions one. */
 function isTimeout(error: EngineError): boolean {
-  return /did not finish within|timed? ?out/i.test(error.message);
+  return error instanceof EngineTimeoutError;
 }
 
 /** Failures worth another try: the files are still held by an engine that is going away. */
@@ -206,6 +215,28 @@ async function openLoop(s: Settings): Promise<SessionState> {
       }
       await new Promise((resolve) => setTimeout(resolve, s.backoffMs * 2 ** attempt));
     }
+  }
+}
+
+/**
+ * Asks for the lock until it is free or `waitMs` has passed (polling every `pollMs`):
+ * true if this tab got it, false if another tab still holds it.
+ */
+async function takeLockWithin(
+  locks: LockRequester,
+  name: string,
+  { waitMs, pollMs }: { waitMs: number; pollMs: number },
+): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    if (await takeLock(locks, name)) {
+      return true;
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, left)));
   }
 }
 
