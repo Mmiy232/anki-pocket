@@ -5,7 +5,8 @@
 // (`\(x^2\)`), a missing picture, a picture named "café & crème.png" (written
 // `café &amp; crème.png`); nested.apkg has "Pocket Nested::Later" with nothing due;
 // links.apkg = "Pocket Links": a card with a link, two with a <meta> refresh, one with a
-// <base href> to another site and an in-card "#x" link, one with an <a> without href.
+// <base href> to another site and an in-card "#x" link, one with an <a> without href, one
+// with an SVG link reached only through a <use> instance, one with a checkbox and its label.
 // Each test gets a fresh browser context, so the collection starts empty.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -379,12 +380,49 @@ test("links and refreshes in a card stay on the card", async ({ page }) => {
   await expectCard(page, "Bare answer");
   await answerButton(page, "Easy").click();
 
+  // An SVG link reached through a <use> (the click lands on the <use>, not the <a>): the
+  // frame keeps its page and the app opens the link outside.
+  await expectCard(page, "Use card");
+  await card(page)
+    .locator("body")
+    .evaluate(() => ((window as unknown as { mark: number }).mark = 1));
+  await card(page).locator("use").click();
+  await page.waitForTimeout(1_000);
+  expect(await card(page).locator("body").evaluate(() => (window as unknown as { mark?: number }).mark)).toBe(1);
+  await expectCard(page, "Use card");
+  await expect(showAnswer(page)).toBeVisible();
+  await answerWith(page, "Easy");
+
+  await expectCard(page, "Checkbox card");
+  await answerWith(page, "Easy");
+
   await expect(page.getByText(CONGRATS)).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
     "https://example.com/source",
+    "https://example.com/use",
   ]);
   expect(outside).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("a checkbox in a card still toggles", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, LINKS);
+  await study(page, "Pocket Links");
+  await expectCard(page, "Source:");
+  for (let i = 0; i < 6; i++) {
+    await expect(page.locator("[data-testid=card-frame][data-ready]")).toBeAttached();
+    await answerWith(page, "Easy");
+  }
+  await expectCard(page, "Checkbox card");
+  const box = card(page).getByRole("checkbox");
+  await box.click();
+  await expect(box).toBeChecked();
+  // Its label works too; neither is a tap on the card.
+  await card(page).getByText("Tick").click();
+  await expect(box).not.toBeChecked();
+  await expect(showAnswer(page)).toBeVisible();
+  await expect(page.getByText("Checkbox answer")).toHaveCount(0);
 });
 
 test("a card frame navigated away is shown again", async ({ page }) => {

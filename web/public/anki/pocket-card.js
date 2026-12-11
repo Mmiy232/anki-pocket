@@ -1,5 +1,5 @@
 // Anki Pocket's own script in the card frame (not Anki's; AGPL-3.0-or-later).
-// Runs first in the card page's head, before the card is parsed, so that no link can
+// Runs first in the card page's head, before the card is parsed, so that no click can
 // navigate the frame (see src/app/card-frame.ts). Once the page is parsed and Anki's
 // MathJax has run (DOMContentLoaded comes after deferred scripts) it gets the card's
 // media from the app, typesets the card's math and scrolls to the answer as Anki's
@@ -34,20 +34,84 @@
     window.scrollTo(0, element ? element.getBoundingClientRect().top + window.scrollY : 0);
   }
 
-  document.addEventListener(
+  const HTML = "http://www.w3.org/1999/xhtml";
+  /**
+   * Elements whose own click default the card needs (a checkbox ticks, a <details> opens,
+   * a player's controls work). None of them navigates: the frame has no allow-forms, so
+   * no form is sent.
+   */
+  const OWN_DEFAULT = new Set(["input", "select", "textarea", "button", "label", "summary", "details", "audio", "video"]);
+
+  /** The href of an <a>/<area> (HTML, SVG or xlink), or null when it has none. */
+  const hrefOf = (el) => el.getAttribute("href") ?? el.getAttributeNS(XLINK, "href");
+  const isAnchor = (el) => el.localName === "a" || el.localName === "area";
+
+  /**
+   * The links behind a <use>: a click on its copy lands on the <use> itself. The element it
+   * copies, if that is a link, or the links inside it.
+   */
+  function linksOfUse(use) {
+    const raw = use.getAttribute("href") ?? use.getAttributeNS(XLINK, "href") ?? "";
+    if (!raw.startsWith("#")) {
+      return [];
+    }
+    let id = raw.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      // keep it as written
+    }
+    const copied = document.getElementById(id);
+    if (!copied) {
+      return [];
+    }
+    return [copied, ...copied.querySelectorAll("a, area")].filter((el) => isAnchor(el) && hrefOf(el) !== null);
+  }
+
+  /**
+   * What a click went through: the link it is on (an <a>/<area> with an href, also one
+   * copied by a <use>), whether it went through a link at all (a <use> copying several
+   * links is one, though which was clicked is unknown), and whether it is on an element
+   * whose default the card needs.
+   */
+  function clicked(event) {
+    let link = null;
+    let linkLike = false;
+    let ownDefault = false;
+    for (const node of event.composedPath()) {
+      if (!(node instanceof Element)) {
+        continue;
+      }
+      if (isAnchor(node)) {
+        linkLike = linkLike || hrefOf(node) !== null;
+        link = link ?? (hrefOf(node) !== null ? node : null);
+      } else if (node.localName === "use") {
+        const links = linksOfUse(node);
+        linkLike = linkLike || links.length > 0;
+        link = link ?? (links.length === 1 ? links[0] : null);
+      } else if (node.namespaceURI === HTML && OWN_DEFAULT.has(node.localName)) {
+        ownDefault = true;
+      }
+    }
+    return { link, linkLike, ownDefault };
+  }
+
+  // No click navigates this frame (it would leave the card, and reach the network). Every
+  // click's default is cancelled, except on an element whose default the card needs and
+  // that is not inside a link. A link within the card is scrolled to here, any other the
+  // app opens outside. Listeners on window, capture phase, registered before the card's
+  // own scripts: they run first.
+  addEventListener(
     "click",
     (event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      // A link never navigates this frame (it would leave the card, and reach the
-      // network): a link within the card is scrolled to here, any other the app opens
-      // outside. An <a> without href is no link: a tap on it is a tap on the card.
-      const link = target?.closest("a, area");
-      const raw = link?.getAttribute("href") ?? link?.getAttributeNS(XLINK, "href") ?? null;
-      if (link && raw !== null) {
+      const { link, linkLike, ownDefault } = clicked(event);
+      if (linkLike || !ownDefault) {
         event.preventDefault();
+      }
+      if (link) {
         let url;
         try {
-          url = new URL(raw, document.baseURI);
+          url = new URL(hrefOf(link), document.baseURI);
         } catch {
           return;
         }
@@ -58,9 +122,25 @@
         }
         return;
       }
-      // A tap on the card, but not on something of its own (a button, a field...).
+      if (linkLike) {
+        return;
+      }
+      // A tap on the card, but not on something of its own (a button, a field...). An <a>
+      // without href is no link: a tap on it is a tap on the card.
+      const target = event.target instanceof Element ? event.target : null;
       if (!target?.closest("button, input, textarea, select, label, summary, audio, video, [onclick]")) {
         post("tap");
+      }
+    },
+    true,
+  );
+  // Other buttons (middle, right) open nothing either; they are no tap and open no link.
+  addEventListener(
+    "auxclick",
+    (event) => {
+      const { linkLike, ownDefault } = clicked(event);
+      if (linkLike || !ownDefault) {
+        event.preventDefault();
       }
     },
     true,

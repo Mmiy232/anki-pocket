@@ -15,7 +15,7 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3 of those due again today, 2 due in days; 3 still new. The deck's options
     "Pocket Progress" allow 2 new cards a day. Imported with its progress and options
     it shows 2 new, 0 learning, 3 due; without them, 8 new.
-- links.apkg: deck "Pocket Links", 5 Basic notes whose cards try to leave the app (the
+- links.apkg: deck "Pocket Links", 7 Basic notes whose cards try to leave the app (the
   card frame must stay on the card), new in this order:
     1. a link: `Source: <a href="https://example.com/source">example.com</a>`
     2. `Refresh card<meta http-equiv="refresh" content="0;url=https://example.com/refresh">`
@@ -23,6 +23,10 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     4. `Base card<base href="https://example.com/base/"><a href="#x">Jump</a>` and `<p id="x">`:
        an in-card link that a <base> would turn into a link to another site
     5. `Bare anchor card <a>Plain</a>`: an <a> without href is text (a tap on it is a tap)
+    6. `Use card` with an SVG link reached only through a <use> instance (a click on it
+       is retargeted to the <use>, not the <a>)
+    7. `Checkbox card <input type="checkbox" id="tick"><label for="tick">Tick</label>`:
+       a form control of the card keeps working
 - features.apkg: deck "Pocket Features", 4 Basic notes for the study screen, new in
   this order (front / back):
     1. Arabic: "ما هي الرئة؟" / "الرئة تنقل الأكسجين إلى الدم."
@@ -90,6 +94,12 @@ LINKS_NOTES = [
     ('Encoded refresh card<meta http-equiv="&#114;efresh" content="0;url=https://example.com/encoded">', "Encoded answer"),
     ('Base card<base href="https://example.com/base/"><a href="#x">Jump</a><p id="x">Target</p>', "Base answer"),
     ("Bare anchor card <a>Plain</a>", "Bare answer"),
+    (
+        'Use card<svg width="200" height="100"><defs><a id="l" href="https://example.com/use">'
+        '<rect width="200" height="100" fill="teal"/></a></defs><use href="#l"/></svg>',
+        "Use answer",
+    ),
+    ('Checkbox card <input type="checkbox" id="tick"><label for="tick">Tick</label>', "Checkbox answer"),
 ]
 
 FEATURES = "Pocket Features"
