@@ -1,8 +1,8 @@
 // Unit tests for the card frame's page (src/app/card-frame.ts) and how review.ts finds
-// a picture's media file in a card's HTML.
+// a picture's media file in a card's HTML and puts play buttons for its sounds.
 import { describe, expect, it } from "vitest";
 import { cardDocument, cardPolicy, FRAME_MEDIA_PREFIX, frameMedia } from "../src/app/card-frame";
-import { MISSING_MEDIA_SRC, mediaFileName } from "../src/engine/review";
+import { MISSING_MEDIA_SRC, mediaFileName, rewriteMediaSrc, withPlayButtons, type AvTag } from "../src/engine/review";
 
 const BASE = "http://localhost:5179/anki/";
 
@@ -113,6 +113,28 @@ describe("cardDocument", () => {
     expect(doc({ html: "<basefont>x" })).toContain("<basefont>x");
   });
 
+  it("takes every <link> out of the card (preconnect, prefetch, stylesheets: no network)", () => {
+    const cases = [
+      '<link rel="preconnect" href="https://example.com/">',
+      '<LINK REL=prefetch HREF=https://example.com/x>',
+      '<link/rel="stylesheet"/href="https://example.com/a.css">',
+      '<li<link>nk rel="dns-prefetch" href="https://example.com/">',
+      '<link href="a>b" rel="preload">',
+    ];
+    for (const card of cases) {
+      const page = doc({ html: `Front${card}Back` });
+      const body = page.slice(page.indexOf("<body"));
+      expect(body, card).not.toMatch(/<link(?![a-z0-9-])/i);
+      expect(body, card).toContain("Front");
+    }
+    // Not a <link>: kept.
+    expect(doc({ html: "<linked>x</linked><li>y</li>" })).toContain("<linked>x</linked><li>y</li>");
+  });
+
+  it("styles the play buttons of the card's sounds as buttons without the page's button margin", () => {
+    expect(doc()).toContain(".replay-button{");
+  });
+
   it("keeps the note type's CSS inside its <style>", () => {
     expect(doc({ css: "a{}</style><script>alert(1)</script>" })).not.toContain("</style><script>alert(1)");
   });
@@ -138,6 +160,86 @@ describe("mediaFileName", () => {
     for (const src of ["https://example.com/a.png", "data:image/png;base64,AAAA", "blob:x", "/abs.png", "#frag", ""]) {
       expect(mediaFileName(src)).toBeUndefined();
     }
+  });
+});
+
+describe("rewriteMediaSrc", () => {
+  const upper = (value: string) => value.toUpperCase();
+
+  it("rewrites the src of pictures, sounds and videos, however it is quoted", () => {
+    expect(rewriteMediaSrc('<img src="a.jpg">', upper)).toBe('<img src="A.JPG">');
+    expect(rewriteMediaSrc("<IMG SRC='a.jpg' alt=x>", upper)).toBe('<IMG SRC="A.JPG" alt=x>');
+    expect(rewriteMediaSrc("<img src=a.jpg>", upper)).toBe('<img src="A.JPG">');
+    expect(rewriteMediaSrc('<img alt="x" src = "a.jpg"/>', upper)).toBe('<img alt="x" src = "A.JPG"/>');
+    expect(rewriteMediaSrc('<img/src="a.jpg">', upper)).toBe('<img/src="A.JPG">');
+    expect(rewriteMediaSrc('<audio src="a.mp3"></audio><video src="v.mp4"><source src="s.webm"></video>', upper)).toBe(
+      '<audio src="A.MP3"></audio><video src="V.MP4"><source src="S.WEBM"></video>',
+    );
+  });
+
+  it("gives the value as written (entities and all) and keeps it when the callback gives undefined", () => {
+    const seen: string[] = [];
+    const html = '<img src="café &amp; crème.png"><img src="x.png">';
+    expect(rewriteMediaSrc(html, (value) => (seen.push(value), undefined))).toBe(html);
+    expect(seen).toEqual(["café &amp; crème.png", "x.png"]);
+  });
+
+  it("leaves text, other tags and other attributes alone", () => {
+    const untouched = [
+      'Use src="a.jpg" in your HTML',
+      "&lt;img src=a.jpg&gt;",
+      '<script src="a.jpg"></script>',
+      '<script>var s = \'<img src="a.jpg">\';</script>',
+      '<style>.x::after { content: \'<img src="a.jpg">\' }</style>',
+      '<!-- <img src="a.jpg"> -->',
+      '<iframe src="a.jpg"></iframe>',
+      '<imgx src="a.jpg">',
+      '<img data-src="a.jpg">',
+      '<img alt="x src=a.jpg">',
+      '<textarea><img src="a.jpg"></textarea>',
+    ];
+    for (const html of untouched) {
+      expect(rewriteMediaSrc(html, upper), html).toBe(html);
+    }
+  });
+
+  it("finds the src after an attribute whose value holds a >", () => {
+    expect(rewriteMediaSrc('<img alt="a>b" src="a.jpg">', upper)).toBe('<img alt="a>b" src="A.JPG">');
+  });
+
+  it("goes on after a <script> to the media that follow it", () => {
+    expect(rewriteMediaSrc('<script>x="<img src=a>"</script><img src="b.jpg">', upper)).toBe(
+      '<script>x="<img src=a>"</script><img src="B.JPG">',
+    );
+  });
+});
+
+describe("withPlayButtons", () => {
+  const tags: AvTag[] = [
+    { kind: "sound", file: "a.mp3", url: "blob:http://x/1" },
+    { kind: "tts", text: "Hello" },
+    { kind: "sound", file: "b.mp3", url: undefined },
+  ];
+
+  it("puts a play button where each sound was and drops text-to-speech", () => {
+    const out = withPlayButtons("x[anki:play:q:0]y[anki:play:q:1]z[anki:play:q:2]", "q", tags);
+    expect(out.match(/<button /g)).toHaveLength(2);
+    expect(out).toContain('data-pocket-play="q:0"');
+    expect(out).toContain('data-pocket-play="q:2"');
+    expect(out).not.toContain("q:1");
+    expect(out).toMatch(/^x<button [^>]*class="replay-button soundLink"[^>]*aria-label="Play sound"/);
+    expect(out).toContain("</button>y");
+    expect(out).toContain("yz<button");
+  });
+
+  it("keeps the question's buttons on the answer side (its FrontSide) by their own side", () => {
+    const out = withPlayButtons("[anki:play:q:0]<hr id=answer>[anki:play:a:0]", "a", tags, tags);
+    expect(out).toContain('data-pocket-play="q:0"');
+    expect(out).toContain('data-pocket-play="a:0"');
+  });
+
+  it("drops a reference to a sound that is not there", () => {
+    expect(withPlayButtons("x[anki:play:q:9]y", "q", tags)).toBe("xy");
   });
 });
 

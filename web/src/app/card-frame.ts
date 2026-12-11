@@ -21,10 +21,14 @@
 // Staying on the card: the CSP limits what the page loads, not where the frame goes.
 // The sandbox stops forms, popups and top navigation; pocket-card.js stops links (the
 // app opens them outside; in-card "#" links it scrolls to itself); cardDocument takes
-// every <meta> out of the card (a refresh would navigate) and every <base> (it would
-// turn an in-card link into one to another site), and the CSP forbids <base> too. Each page gets a random `token` that its script sends with every
-// message: the app answers only the page it rendered last (Study.svelte), and puts the
-// card back if the frame loads anything else.
+// every <meta> out of the card (a refresh would navigate), every <base> (it would
+// turn an in-card link into one to another site; the CSP forbids <base> too) and every
+// <link> (preconnect, prefetch: requests the CSP may not cover). Each page gets a random
+// `token` that its script sends with every message: the app answers only the page it
+// rendered last (Study.svelte), and puts the card back if the frame loads anything else.
+//
+// Sounds: the card's play buttons (review.ts) only tell the app which sound to play;
+// the app plays it (Study.svelte, sound.ts), so the frame needs no audio of its own.
 
 import { MISSING_MEDIA_SRC } from "../engine/review";
 
@@ -84,25 +88,29 @@ export function cardDocument({ html, css, ord, night, fontScale, base, token = "
     `<link rel="stylesheet" crossorigin href="${base}reviewer.css">` +
     // The app's own, before the note type's CSS so that a card can override it.
     `<style>html{zoom:${fontScale}}img[src="${MISSING_MEDIA_SRC}"]{display:none!important}` +
-    `[src^="${FRAME_MEDIA_PREFIX}"]{visibility:hidden}</style>` +
+    `[src^="${FRAME_MEDIA_PREFIX}"]{visibility:hidden}` +
+    // Anki's replay button is a link; here a <button> (review.ts), without a button's looks.
+    `.replay-button{-webkit-appearance:none;appearance:none;background:none;border:0;padding:0;margin:3px;` +
+    `font:inherit;color:inherit;cursor:pointer}</style>` +
     `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>` +
     // Not deferred: its link guard must be in place before the card is parsed.
     `<script crossorigin src="${base}pocket-card.js"></script>` +
     `<script defer crossorigin src="${base}mathjax.js"></script>` +
     `<script defer crossorigin src="${base}js/vendor/mathjax/tex-chtml-full.js"></script>` +
-    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutMetaAndBase(html)}</div></body></html>`
+    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutHeadTags(html)}</div></body></html>`
   );
 }
 
 /**
- * The card's HTML without any <meta> or <base> tag: in a page's body they do nothing a
- * card needs. `<meta http-equiv="refresh">` (its value may even be written with
- * entities) would navigate the frame away, and `<base href>` would make an in-card
- * link ("#x") point to another site. Removed again until none is left, so that taking
- * one out cannot join the pieces around it into a new one.
+ * The card's HTML without any <meta>, <base> or <link> tag: in a page's body they do
+ * nothing a card needs. `<meta http-equiv="refresh">` (its value may even be written
+ * with entities) would navigate the frame away, `<base href>` would make an in-card
+ * link ("#x") point to another site, and a `<link rel="preconnect">` (or prefetch...)
+ * could reach the network. Removed again until none is left, so that taking one out
+ * cannot join the pieces around it into a new one.
  */
-function withoutMetaAndBase(html: string): string {
-  const tags = /<(?:meta|base)(?![a-z0-9-])[^>]*>?/gi;
+function withoutHeadTags(html: string): string {
+  const tags = /<(?:meta|base|link)(?![a-z0-9-])[^>]*>?/gi;
   let out = html;
   for (let before = ""; before !== out; ) {
     before = out;

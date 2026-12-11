@@ -18,3 +18,35 @@ export function formatBytes(bytes: number): string {
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
+
+/** One decimal, without a trailing ".0". */
+function oneDecimal(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
+
+/** A time span as Anki's answer buttons say it: "45s", "10m", "3h", "4d", "1.5mo", "2.2y". */
+export function formatSpan(seconds: number): string {
+  const s = Math.max(0, seconds);
+  const day = 86_400;
+  if (s < 60) {
+    return `${Math.round(s)}s`;
+  }
+  if (s < 3600) {
+    return `${oneDecimal(s / 60)}m`;
+  }
+  if (s < day) {
+    return `${oneDecimal(s / 3600)}h`;
+  }
+  if (s < 30 * day) {
+    return `${oneDecimal(s / day)}d`;
+  }
+  if (s < 365 * day) {
+    return `${oneDecimal(s / (30 * day))}mo`;
+  }
+  return `${oneDecimal(s / (365 * day))}y`;
+}
+
+/** How long an answer took: "3.5s", "1.5m". */
+export function formatSeconds(seconds: number): string {
+  return seconds < 60 ? `${oneDecimal(Math.max(0, seconds))}s` : formatSpan(seconds);
+}

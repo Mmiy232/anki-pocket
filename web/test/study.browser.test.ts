@@ -202,6 +202,13 @@ test("Arabic card renders right-to-left", async ({ page }) => {
 
 test("MathJax renders", async ({ page }) => {
   const errors: string[] = [];
+  // MathJax's console noise in the frame (no storage in an opaque origin, version checks) is silenced.
+  const noise: string[] = [];
+  page.on("console", (message) => {
+    if (/MathJax|No version information|localStorage/i.test(message.text())) {
+      noise.push(message.text());
+    }
+  });
   await openApp(page, errors);
   await importDeck(page, FEATURES);
   await study(page, "Pocket Features");
@@ -226,6 +233,7 @@ test("MathJax renders", async ({ page }) => {
   await expect(math).toHaveCount(3);
   await expect(card(page).locator("mjx-container[display=true]")).toHaveCount(1);
   expect(errors).toEqual([]);
+  expect(noise).toEqual([]);
 });
 
 test("missing and non-ASCII media do not break the card", async ({ page }) => {
@@ -279,6 +287,86 @@ test("failed answer keeps the card and retry works", async ({ page }) => {
   await expect(alert).toHaveCount(0);
   // Answered once, with the rating first chosen (Good: learning).
   expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+});
+
+test("a failed load of the next card keeps the answer and retry shows the card", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await showAnswer(page).click();
+  await expectCard(page, "القلب عضلة");
+
+  // The answer is saved; reading the next card fails.
+  await page.evaluate(() => window.__pocket!.failNextCall("getQueuedCards", "disk I/O error"));
+  await answerButton(page, "Good").click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Couldn't load the next card");
+  await expect(alert).toContainText("disk I/O error");
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+  // No answer buttons meanwhile: the answer is saved and must not be given again.
+  await expect(answerButton(page, "Good")).toHaveCount(0);
+
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expectCard(page, "Pocket Small question 1");
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByTestId("study-counts").locator("[data-count=new]")).toHaveText("19");
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+});
+
+test("a double tap on an answer button answers once", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await showAnswer(page).click();
+  await answerButton(page, "Good").dblclick();
+  await expectCard(page, "Pocket Small question 1");
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+
+  // Two clicks in the same task, before the screen can disable the button.
+  await showAnswer(page).click();
+  await answerButton(page, "Good").evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  await expectCard(page, "Pocket Small question 2");
+  await page.waitForTimeout(500);
+  expect(await engineCounts(page, id)).toEqual({ newCount: 18, learnCount: 2, reviewCount: 0 });
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByTestId("studied-today")).toHaveText(/^Studied 2 cards in /);
+});
+
+test("night mode reaches the card frame", async ({ page }) => {
+  // The system is dark and the app's theme is Automatic: the card is in Anki's night mode.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openApp(page);
+  await importDeck(page, SMALL);
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await expect(card(page).locator("body")).toHaveClass("card card1 nightMode night_mode");
+  await expect(card(page).locator("html")).toHaveClass("night-mode");
+  expect(await card(page).locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgb(255, 255, 255)");
+
+  // The theme set to Light in Settings wins over the system.
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("radio", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("tab", { name: "Decks" }).click();
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await expect(card(page).locator("body")).toHaveClass("card card1");
+
+  // And Dark wins over a light system.
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await page.getByRole("tab", { name: "Decks" }).click();
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await expect(card(page).locator("body")).toHaveClass("card card1 nightMode night_mode");
 });
 
 test("a retry after an answer that was saved does not answer twice", async ({ page }) => {

@@ -7,7 +7,9 @@
   import { ensureIsolation } from "../coi";
   import { onEngineRestart, startSession } from "../engine/session";
   import { nav, TABS, type Screen } from "./nav.svelte";
+  import { applyTheme, settings } from "./settings.svelte";
   import Boot from "./screens/Boot.svelte";
+  import CardInfo from "./screens/CardInfo.svelte";
   import Congrats from "./screens/Congrats.svelte";
   import Decks from "./screens/Decks.svelte";
   import Placeholder from "./screens/Placeholder.svelte";
@@ -30,6 +32,8 @@
     study: { component: Study, hidesTabBar: true },
     /** A finished deck: `{ title: deck name }`. Study replaces itself with it (nav.replace). */
     congrats: { component: Congrats, hidesTabBar: true },
+    /** A card's info, from the Study screen's menu: `{ cardId: bigint, title: "Card Info" }`. */
+    "card-info": { component: CardInfo, hidesTabBar: true },
     browse: { component: Placeholder, props: { title: "Browse", large: true, icon: "browse" } },
     add: { component: Placeholder, props: { title: "Add", large: true, icon: "add" } },
     stats: { component: Placeholder, props: { title: "Stats", large: true, icon: "stats" } },
@@ -60,6 +64,9 @@
     | { kind: "failed"; title: string; message: string; retry: () => void };
 
   let boot = $state<Boot>({ kind: "starting" });
+
+  // The theme of Settings: <html data-theme> (theme.css; the card frame follows it too).
+  $effect(() => applyTheme(settings.theme));
   let restarting = $state(false);
 
   async function begin(): Promise<void> {

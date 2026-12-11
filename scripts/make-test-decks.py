@@ -38,6 +38,13 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3. A missing picture: `Missing picture<br><img src="missing.png">` (no such file)
     4. A non-ASCII picture name written with an entity:
        `Café picture<br><img src="café &amp; crème.png">` (the file is "café & crème.png")
+- sound.apkg: deck "Pocket Sound", 4 Basic notes for the study screen's sound (Task 6),
+  new in this order (front / back):
+    1. "Sound card[sound:beep.mp3]" / "Sound answer[sound:chime.mp3]"
+    2. "[sound:beep.mp3]" (a sound only) / "Sound only answer"
+    3. "TTS card [anki:tts lang=en_US]Hello[/anki:tts]" / "TTS answer" (text to speech: ignored)
+    4. "Missing sound card[sound:missing.mp3]" (no such file) / "Missing sound answer"
+  beep.mp3 and chime.mp3 are tiny valid MP3 files: frames of silence (MPEG-1 Layer III).
 
 In small and big the first note's front is `ما هو القلب؟<br><img src="قلب.jpg">`.
 Images are real, decodable JPEG and PNG files of random noise (noise barely
@@ -47,7 +54,7 @@ import copies all of them. Notes have fixed guids, so a re-import matches them.
 Runs in WSL with Anki's Python package in a venv:
     python3 -m venv /root/venv-anki
     /root/venv-anki/bin/pip install anki==26.11 pillow numpy
-    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features|links]
+    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features|links|sound]
 Same seed, same images: re-running gives the same media bytes.
 """
 
@@ -132,6 +139,19 @@ FEATURES_NOTES = [
     (r"What is \(x^2\) when x = 3?", r"\(x^2 = 9\)<br>\[\sqrt{81} = 9\]"),
     ('Missing picture<br><img src="missing.png">', "Nothing is shown above"),
     ('Café picture<br><img src="café &amp; crème.png">', "A picture with a non-ASCII name"),
+]
+
+SOUND = "Pocket Sound"
+SOUND_FILES = {
+    # file name: MP3 frames (1152 samples each at 44.1 kHz: about 26 ms)
+    "beep.mp3": 20,
+    "chime.mp3": 30,
+}
+SOUND_NOTES = [
+    ("Sound card[sound:beep.mp3]", "Sound answer[sound:chime.mp3]"),
+    ("[sound:beep.mp3]", "Sound only answer"),
+    ("TTS card [anki:tts lang=en_US]Hello[/anki:tts]", "TTS answer"),
+    ("Missing sound card[sound:missing.mp3]", "Missing sound answer"),
 ]
 
 # Bytes per pixel of a noise JPEG at quality 92 (measured once at start-up).
@@ -389,11 +409,54 @@ def build_features(out_dir: Path, rng: np.random.Generator, jpeg_bpp: float) -> 
         shutil.rmtree(work, ignore_errors=True)
 
 
+def silent_mp3(frames: int) -> bytes:
+    """A valid MP3 of `frames` silent frames: MPEG-1 Layer III, 128 kb/s, 44.1 kHz, mono.
+
+    Each frame is its 4-byte header and zeros: zero side information (no main data,
+    no scale factors) decodes to silence. 144 * 128000 / 44100 = 417 bytes a frame.
+    """
+    header = bytes([0xFF, 0xFB, 0x90, 0xC4])
+    frame = header + bytes(417 - len(header))
+    return frame * frames
+
+
+def build_sound(out_dir: Path) -> Path:
+    """sound.apkg: sounds on the question and the answer, a sound only, TTS, a missing sound."""
+    work = Path(tempfile.mkdtemp(prefix="ap-deck-sound-"))
+    try:
+        col = Collection(str(work / "collection.anki2"))
+        deck_id = col.decks.id(SOUND)
+        basic = col.models.by_name("Basic")
+        for name, frames in SOUND_FILES.items():
+            (Path(col.media.dir()) / name).write_bytes(silent_mp3(frames))
+        for i, (front, back) in enumerate(SOUND_NOTES):
+            note = col.new_note(basic)
+            note.guid = f"ap-sound-{i:02d}"
+            note["Front"] = front
+            note["Back"] = back
+            col.add_note(note, deck_id)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / "sound.apkg"
+        col.export_anki_package(
+            out_path=str(out),
+            options=ExportAnkiPackageOptions(
+                with_scheduling=False, with_deck_configs=False, with_media=True, legacy=False
+            ),
+            limit=DeckIdLimit(deck_id),
+        )
+        col.close()
+        print(f"sound: wrote {out} ({out.stat().st_size} bytes)", flush=True)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     default_out = Path(__file__).resolve().parent.parent / "testdata"
     parser.add_argument("out_dir", nargs="?", type=Path, default=default_out)
-    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features", "links"]))
+    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features", "links", "sound"]))
     args = parser.parse_args()
 
     jpeg_bpp = measure_jpeg_bpp(np.random.default_rng(0))
@@ -409,6 +472,8 @@ def main() -> int:
         build_basic(args.out_dir, "links", LINKS, LINKS_NOTES)
     if args.only in (None, "features"):
         build_features(args.out_dir, np.random.default_rng(len(DECKS) + 1), jpeg_bpp)
+    if args.only in (None, "sound"):
+        build_sound(args.out_dir)
     return 0
 
 

@@ -4,11 +4,24 @@
 // One card at a time, the way Anki's own reviewer works: `nextCard` asks the
 // scheduler for the first queued card, `answer` reports the rating back.
 // The module keeps no card of its own: each ReviewCard owns the blob URLs of its
-// pictures and frees them with `release()`.
+// pictures and sounds and frees them with `release()`.
+//
+// Rendering follows Anki's Python side (pylib template.py): the engine renders the
+// card partially, the question's sound tags become references ("[anki:play:q:0]",
+// ExtractAvTags), the answer's {{FrontSide}} gets that question text, then the
+// answer's tags are extracted too. Each reference becomes a play button (Anki's
+// replay button) and each sound file a blob URL the app plays (Study.svelte).
 
 import { call } from "./client";
 import { READ_MEDIA } from "./ops";
-import { RenderCardResponse, RenderExistingCardRequest, RenderedTemplateNode } from "./proto/anki/card_rendering_pb";
+import {
+  ExtractAvTagsRequest,
+  ExtractAvTagsResponse,
+  RenderCardResponse,
+  RenderExistingCardRequest,
+  RenderedTemplateNode,
+  type AVTag,
+} from "./proto/anki/card_rendering_pb";
 import { Card, CardId } from "./proto/anki/cards_pb";
 import { DeckId } from "./proto/anki/decks_pb";
 import { StringList } from "./proto/anki/generic_pb";
@@ -31,14 +44,26 @@ export interface DeckCounts {
   reviewCount: number;
 }
 
+/**
+ * A sound (or video) of a card side, `[sound:file]`, with a blob URL of its file (valid
+ * until the card's `release()`; undefined if the file cannot be read), or a text to
+ * speech tag, which the app does not speak (it is left out).
+ */
+export type AvTag = { kind: "sound"; file: string; url: string | undefined } | { kind: "tts"; text: string };
+
 export interface ReviewCard {
   card: QueuedCard;
   /**
    * Question and answer as HTML. Their pictures are blob URLs, valid until `release()`;
-   * a picture whose file is missing has the `src` MISSING_MEDIA_SRC.
+   * a picture whose file is missing has the `src` MISSING_MEDIA_SRC. Each sound is a play
+   * button (`data-pocket-play="q:0"`: the first sound of the question, see `withPlayButtons`).
    */
   questionHtml: string;
   answerHtml: string;
+  /** The question's sounds and TTS tags, in order (the "q:N" of the play buttons). */
+  questionAv: AvTag[];
+  /** The answer's own (the "a:N"); the question's, in its {{FrontSide}}, keep their "q:N". */
+  answerAv: AvTag[];
   css: string;
   /** The card's template number (0 for Card 1). */
   ord: number;
@@ -51,7 +76,7 @@ export interface ReviewCard {
    * those URLs (the sandboxed card frame): it gets the Blobs (card-frame.ts).
    */
   media: ReadonlyMap<string, Blob>;
-  /** Frees the blob URLs of the card's pictures. Call it once the card is off screen. */
+  /** Frees the blob URLs of the card's pictures and sounds. Call it once the card is off screen. */
   release(): void;
 }
 
@@ -74,9 +99,15 @@ export async function nextCard(deckId: bigint): Promise<ReviewCard | null> {
   if (!card?.card || !card.states) {
     return null;
   }
+  // Partial: {{FrontSide}} is left to fill in (with the question's sound references), as Anki's Python does.
   const rendered = RenderCardResponse.fromBinary(
-    await call("renderExistingCard", new RenderExistingCardRequest({ cardId: card.card.id }).toBinary()),
+    await call(
+      "renderExistingCard",
+      new RenderExistingCardRequest({ cardId: card.card.id, partialRender: true }).toBinary(),
+    ),
   );
+  const question = await extractAvTags(nodesToHtml(rendered.questionNodes), true);
+  const answer = await extractAvTags(nodesToHtml(rendered.answerNodes, question.text), false);
   // Anki's translations wrap each number in invisible bidi marks ("<\u20681\u2069m"); a
   // label is shown as one run of text, so they are dropped.
   const intervals = StringList.fromBinary(await call("describeNextStates", card.states.toBinary())).vals.map((s) =>
@@ -94,15 +125,21 @@ export async function nextCard(deckId: bigint): Promise<ReviewCard | null> {
   };
   try {
     const media = new Map<string, Promise<string | undefined>>();
+    const [questionAv, answerAv] = await Promise.all([
+      avTags(question.avTags, media, urls),
+      avTags(answer.avTags, media, urls),
+    ]);
     const [questionHtml, answerHtml] = await Promise.all([
-      withMedia(nodesToHtml(rendered.questionNodes), media, urls),
-      withMedia(nodesToHtml(rendered.answerNodes), media, urls),
+      withMedia(withPlayButtons(question.text, "q", questionAv), media, urls),
+      withMedia(withPlayButtons(answer.text, "a", answerAv, questionAv), media, urls),
     ]);
     shownAt.set(card, Date.now());
     return {
       card,
       questionHtml,
       answerHtml,
+      questionAv,
+      answerAv,
       css: rendered.css,
       ord: card.card.templateIdx,
       intervals: intervals as [string, string, string, string],
@@ -192,14 +229,92 @@ async function queue(deckId: bigint): Promise<QueuedCards> {
   return QueuedCards.fromBinary(await call("getQueuedCards", new GetQueuedCardsRequest({ fetchLimit: 1 }).toBinary()));
 }
 
-/** Joins the rendered parts of a card side. (With full rendering all nodes are plain text.) */
-function nodesToHtml(nodes: RenderedTemplateNode[]): string {
+/**
+ * Joins the parts of a partially rendered card side. A field the engine left to the
+ * caller keeps its text as rendered so far (its other filters are add-ons' in Anki,
+ * which this app has none of); {{FrontSide}} gets `frontSide`.
+ */
+function nodesToHtml(nodes: RenderedTemplateNode[], frontSide = ""): string {
   return nodes
-    .map((n) => (n.value.case === "text" ? n.value.value : n.value.case === "replacement" ? n.value.value.currentText : ""))
+    .map((n) => {
+      if (n.value.case === "text") {
+        return n.value.value;
+      }
+      if (n.value.case === "replacement") {
+        return n.value.value.fieldName === "FrontSide" ? frontSide : n.value.value.currentText;
+      }
+      return "";
+    })
     .join("");
 }
 
+/** A card side's text with its sound and TTS tags made references ("[anki:play:q:0]"), and the tags. */
+async function extractAvTags(text: string, questionSide: boolean): Promise<ExtractAvTagsResponse> {
+  return ExtractAvTagsResponse.fromBinary(
+    await call("extractAvTags", new ExtractAvTagsRequest({ text, questionSide }).toBinary()),
+  );
+}
+
+/** The engine's tags as AvTags: each sound file read once per card (`media`) into a blob URL in `urls`. */
+async function avTags(
+  tags: AVTag[],
+  media: Map<string, Promise<string | undefined>>,
+  urls: Map<string, Blob>,
+): Promise<AvTag[]> {
+  return Promise.all(
+    tags.map(async (tag): Promise<AvTag> => {
+      if (tag.value.case === "soundOrVideo") {
+        const file = tag.value.value;
+        // A file of the collection's media folder; a URL or a path is not one (and no network).
+        if (!file || /^[a-z][a-z0-9+.-]*:/i.test(file) || file.startsWith("/")) {
+          return { kind: "sound", file, url: undefined };
+        }
+        if (!media.has(file)) {
+          media.set(file, blobUrl(file, urls));
+        }
+        return { kind: "sound", file, url: await media.get(file) };
+      }
+      return { kind: "tts", text: tag.value.case === "tts" ? tag.value.value.fieldText : "" };
+    }),
+  );
+}
+
+/** Anki's references to a side's sounds: "[anki:play:q:0]" is the question's first. */
+const AV_REF = /\[anki:play:([qa]):(\d+)\]/g;
+
+/** Anki's replay button (aqt/sound.py), as a button: pocket-card.js tells the app to play "q:0". */
+function playButton(ref: string): string {
+  return (
+    `<button type="button" class="replay-button soundLink" data-pocket-play="${ref}" aria-label="Play sound">` +
+    `<svg class="playImage" viewBox="0 0 64 64" version="1.1" aria-hidden="true"><circle cx="32" cy="32" r="29" />` +
+    `<path d="M56.502,32.301l-37.502,20.101l0.329,-40.804l37.173,20.703Z" /></svg></button>`
+  );
+}
+
+/**
+ * `text` of the card side `side` with each reference to a sound made a play button
+ * (`data-pocket-play="q:0"`), and each reference to a TTS tag, or to nothing, left out.
+ * `tags` are the side's own; the answer's {{FrontSide}} refers to `questionTags` ("q:N").
+ */
+export function withPlayButtons(text: string, side: "q" | "a", tags: AvTag[], questionTags: AvTag[] = []): string {
+  return text.replace(AV_REF, (_whole, refSide: string, index: string) => {
+    const list = refSide === side ? tags : refSide === "q" ? questionTags : [];
+    return list[Number(index)]?.kind === "sound" ? playButton(`${refSide}:${index}`) : "";
+  });
+}
+
 const MIME: Record<string, string> = {
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  wav: "audio/wav",
+  flac: "audio/flac",
+  webm: "video/webm",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   png: "image/png",
@@ -211,11 +326,11 @@ const MIME: Record<string, string> = {
 };
 
 /**
- * Replaces `src="name"` of the card's pictures with blob URLs of the media file, read
- * through the engine Worker; each file is read once per card (`media`, shared by the
- * question and the answer) and its URL added to `urls`. A file that cannot be read
- * gets MISSING_MEDIA_SRC (a missing picture, not a broken card). `[sound:...]` tags
- * are left as they are.
+ * Replaces the `src` of the card's pictures (and <audio>, <video>, <source>) with blob
+ * URLs of the media file, read through the engine Worker; each file is read once per
+ * card (`media`, shared by the question and the answer) and its URL added to `urls`. A
+ * file that cannot be read gets MISSING_MEDIA_SRC (a missing picture, not a broken card).
+ * Only those tags' `src` attributes change (see `rewriteMediaSrc`).
  */
 async function withMedia(
   html: string,
@@ -223,12 +338,13 @@ async function withMedia(
   urls: Map<string, Blob>,
 ): Promise<string> {
   const names = new Set<string>();
-  for (const m of html.matchAll(SRC)) {
-    const name = mediaFileName(m[2] ?? m[3] ?? m[4]);
+  rewriteMediaSrc(html, (value) => {
+    const name = mediaFileName(value);
     if (name) {
       names.add(name);
     }
-  }
+    return undefined;
+  });
   for (const name of names) {
     if (!media.has(name)) {
       media.set(name, blobUrl(name, urls));
@@ -236,12 +352,9 @@ async function withMedia(
   }
   const found = new Map<string, string | undefined>();
   await Promise.all([...names].map(async (name) => found.set(name, await media.get(name))));
-  return html.replace(SRC, (whole, pre: string, dq?: string, sq?: string, bare?: string) => {
-    const name = mediaFileName(dq ?? sq ?? bare);
-    if (!name) {
-      return whole;
-    }
-    return `${pre}"${found.get(name) ?? MISSING_MEDIA_SRC}"`;
+  return rewriteMediaSrc(html, (value) => {
+    const name = mediaFileName(value);
+    return name ? (found.get(name) ?? MISSING_MEDIA_SRC) : undefined;
   });
 }
 
@@ -260,8 +373,130 @@ async function blobUrl(name: string, urls: Map<string, Blob>): Promise<string | 
   }
 }
 
-/** `src=` of an element: double quoted, single quoted or bare. Groups: 1 "src=", 2/3/4 the value. */
-const SRC = /(\bsrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+/** Elements whose `src` loads a media file of the card. */
+const MEDIA_ELEMENTS = new Set(["img", "audio", "video", "source"]);
+
+/** Elements whose content is text, not tags, up to their end tag (HTML's raw text and RCDATA elements). */
+const TEXT_ELEMENTS = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"]);
+
+/**
+ * `html` with the `src` attribute of each <img>, <audio>, <video> and <source> replaced
+ * by `rewrite(value)` (written in double quotes), or kept where `rewrite` gives
+ * undefined. `value` is the attribute as written (entities not decoded). Tags are read
+ * as a browser reads them (an attribute's quotes, a ">" inside them); nothing else
+ * changes: not text that merely says src=, not comments, not what is inside <script>,
+ * <style>, <textarea>... (their content is text), not other elements or attributes.
+ */
+export function rewriteMediaSrc(html: string, rewrite: (value: string) => string | undefined): string {
+  let out = "";
+  let copied = 0;
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf("<", at);
+    if (open < 0) {
+      break;
+    }
+    if (html.startsWith("<!--", open)) {
+      const close = html.indexOf("-->", open + 4);
+      at = close < 0 ? html.length : close + 3;
+      continue;
+    }
+    const name = /^<([a-z][^\s/>]*)/i.exec(html.slice(open, open + 64))?.[1]?.toLowerCase();
+    if (!name) {
+      at = open + 1;
+      continue;
+    }
+    const tag = readTag(html, open + 1 + name.length);
+    if (MEDIA_ELEMENTS.has(name)) {
+      const src = tag.attributes.find((a) => a.name === "src");
+      const value = src ? rewrite(html.slice(src.valueStart, src.valueEnd)) : undefined;
+      if (src && value !== undefined) {
+        out += `${html.slice(copied, src.rawStart)}"${value}"`;
+        copied = src.rawEnd;
+      }
+    }
+    at = tag.end;
+    if (TEXT_ELEMENTS.has(name)) {
+      const end = new RegExp(`</${name}(?=[\\s/>]|$)`, "i").exec(html.slice(at));
+      at = end ? at + end.index : html.length;
+    }
+  }
+  return out + html.slice(copied);
+}
+
+interface TagAttribute {
+  /** Lower case. */
+  name: string;
+  /** The value without its quotes. */
+  valueStart: number;
+  valueEnd: number;
+  /** The value with its quotes (where a new value goes). */
+  rawStart: number;
+  rawEnd: number;
+}
+
+/**
+ * The attributes of the start tag whose name ends before `from`, and the index after
+ * its ">", read as HTML's tokenizer does: an attribute name runs to a space, "/", ">"
+ * or "="; a value is quoted ("..." or '...') or runs to a space or ">"; quotes count
+ * only at the start of a value. Only the first attribute of a name counts (as in HTML).
+ */
+function readTag(html: string, from: number): { end: number; attributes: TagAttribute[] } {
+  const attributes: TagAttribute[] = [];
+  const space = (c: string | undefined) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
+  let i = from;
+  for (;;) {
+    while (i < html.length && (space(html[i]) || html[i] === "/")) {
+      i++;
+    }
+    if (i >= html.length) {
+      return { end: html.length, attributes };
+    }
+    if (html[i] === ">") {
+      return { end: i + 1, attributes };
+    }
+    const nameStart = i;
+    i++; // the first character is part of the name, even "="
+    while (i < html.length && !space(html[i]) && html[i] !== "/" && html[i] !== ">" && html[i] !== "=") {
+      i++;
+    }
+    const name = html.slice(nameStart, i).toLowerCase();
+    let j = i;
+    while (space(html[j])) {
+      j++;
+    }
+    if (html[j] !== "=") {
+      i = j;
+      continue;
+    }
+    j++;
+    while (space(html[j])) {
+      j++;
+    }
+    const quote = html[j] === '"' || html[j] === "'" ? html[j] : undefined;
+    let valueStart: number;
+    let valueEnd: number;
+    let rawEnd: number;
+    if (quote) {
+      valueStart = j + 1;
+      const close = html.indexOf(quote, valueStart);
+      valueEnd = close < 0 ? html.length : close;
+      rawEnd = close < 0 ? html.length : close + 1;
+    } else {
+      valueStart = j;
+      let k = j;
+      while (k < html.length && !space(html[k]) && html[k] !== ">") {
+        k++;
+      }
+      valueEnd = k;
+      rawEnd = k;
+    }
+    if (!attributes.some((a) => a.name === name)) {
+      attributes.push({ name, valueStart, valueEnd, rawStart: j, rawEnd });
+    }
+    i = rawEnd;
+  }
+}
 
 /**
  * The media file a `src` value of a card's HTML names, or undefined if it is not a

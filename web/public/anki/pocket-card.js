@@ -8,11 +8,34 @@
 //
 // Messages to the app, each with this page's token (<meta name="pocket-token">, which
 // the app checks): { pocketCard: "media" } (asks for the Blobs of the card's media),
-// { pocketCard: "tap" }, { pocketCard: "link", href } (a link the app may open outside),
+// { pocketCard: "tap", x } (x: where across the card, 0 left edge to 1 right edge, for
+// the tap zones), { pocketCard: "link", href } (a link the app may open outside),
+// { pocketCard: "play", sound: "q:0" } (a sound's play button: the app plays it),
 // { pocketCard: "ready" } (media in place, math typeset).
 // From the app: { pocketMedia: { [media token]: Blob } }.
 "use strict";
 (() => {
+  // The frame's opaque origin has no storage: reading localStorage throws, and MathJax's
+  // menu (which keeps its settings there) logs an error on every card. It gets a storage
+  // that keeps nothing.
+  try {
+    void window.localStorage;
+  } catch {
+    const nothing = {
+      length: 0,
+      key: () => null,
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+      clear: () => {},
+    };
+    try {
+      Object.defineProperty(window, "localStorage", { value: nothing, configurable: true });
+    } catch {
+      // MathJax only logs then
+    }
+  }
+
   /** card-frame.ts FRAME_MEDIA_PREFIX: media whose Blob the app gives. */
   const MEDIA_PREFIX = "data:,pocket-media-";
 
@@ -135,11 +158,17 @@
       if (linkLike) {
         return;
       }
+      const target = event.target instanceof Element ? event.target : null;
+      // A sound's play button (review.ts): the app plays the sound.
+      const play = target?.closest("button[data-pocket-play]");
+      if (play) {
+        post("play", { sound: play.getAttribute("data-pocket-play") });
+        return;
+      }
       // A tap on the card, but not on something of its own (a button, a field...). An <a>
       // without href is no link: a tap on it is a tap on the card.
-      const target = event.target instanceof Element ? event.target : null;
       if (!target?.closest("button, input, textarea, select, label, summary, audio, video, [onclick]")) {
-        post("tap");
+        post("tap", { x: innerWidth > 0 ? Math.min(Math.max(event.clientX / innerWidth, 0), 1) : 0.5 });
       }
     },
     true,

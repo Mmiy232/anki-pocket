@@ -9,15 +9,38 @@
   // The frame stays on the card (card-frame.ts): its page's messages count only with
   // the token of the page rendered last, and if the frame loads another page anyway
   // the card is rendered again.
+  //
+  // Extras (Task 6): Undo undoes the last thing done on this screen (an answer, a flag,
+  // a mark, a bury or suspend) and shows its card again; it never reaches further back
+  // (the import before, say). More opens the card menu (CardMenu.svelte): the flag shows
+  // as a coloured strip along the card's top, a marked note as a star. Sounds play in
+  // the app (sound.ts): the question's when the card shows, the answer's on reveal, and
+  // the card's play buttons replay one. With tap zones on (Settings), a tap on the card's
+  // left third answers Again, anywhere else Good (on the question side a tap shows the
+  // answer, as without them).
   import { onMount } from "svelte";
-  import { answer, nextCard, type Rating, type ReviewCard } from "../../engine/review";
+  import {
+    bury,
+    canUndo,
+    isMarked,
+    setFlag,
+    setMarked,
+    suspend,
+    undo,
+    type Flag,
+    type Scope,
+  } from "../../engine/card-actions";
+  import { answer, nextCard, type AvTag, type Rating, type ReviewCard } from "../../engine/review";
   import { QueuedCards_Queue } from "../../engine/proto/anki/scheduler_pb";
   import { cardAssetsBase, cardDocument, frameMedia } from "../card-frame";
   import { nav } from "../nav.svelte";
+  import { settings } from "../settings.svelte";
+  import { sound } from "../sound";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import NavBar from "../ui/NavBar.svelte";
   import Spinner from "../ui/Spinner.svelte";
+  import CardMenu, { FLAGS } from "./CardMenu.svelte";
 
   let { deckId, title }: { deckId: bigint; title: string } = $props();
 
@@ -53,6 +76,18 @@
   /** The screen is gone: late results are dropped (and their media freed). */
   let gone = false;
 
+  /** The current card's flag and its note's mark (read from the engine with the card). */
+  let flag = $state<Flag>(0);
+  let marked = $state(false);
+  let menuOpen = $state(false);
+  /**
+   * Changes made on this screen that Undo may take back, one engine undo step each. Undo
+   * goes no further: what was done before (an import...) is not this screen's to undo.
+   */
+  let steps = 0;
+  /** What Undo would undo (the engine's name for it), or null: Undo is disabled. */
+  let undoable = $state<string | null>(null);
+
   /**
    * The card page in the frame: the side shown (its media as tokens), the Blobs the
    * frame asks for by them, and the page's own random token.
@@ -69,7 +104,7 @@
       css: current.css,
       ord: current.ord,
       night,
-      fontScale: 1,
+      fontScale: settings.fontScale,
       base: cardAssetsBase(),
       token,
     });
@@ -99,6 +134,7 @@
   /** Puts `next` on screen (frees the card shown before), or the Congrats screen if null. */
   function show(next: ReviewCard | null): void {
     const before = current;
+    sound.stop();
     current = next ?? undefined;
     revealed = false;
     strays = 0;
@@ -106,6 +142,38 @@
     before?.release();
     if (!next) {
       nav.replace({ name: "congrats", props: { title, deckId } });
+      return;
+    }
+    flag = ((next.card.card?.flags ?? 0) & 7) as Flag;
+    marked = false;
+    const noteId = next.card.card?.noteId;
+    if (noteId !== undefined) {
+      isMarked(noteId).then(
+        (on) => {
+          if (current === next) {
+            marked = on;
+          }
+        },
+        (e) => console.warn("could not read whether the note is marked:", e),
+      );
+    }
+    playAll(next.questionAv);
+  }
+
+  /** Plays a side's sounds, in order (sound.ts). */
+  function playAll(tags: AvTag[]): void {
+    sound.play(tags.flatMap((tag) => (tag.kind === "sound" && tag.url ? [tag.url] : [])));
+  }
+
+  /** Reads whether Undo has something of this screen's to undo. */
+  async function refreshUndo(): Promise<void> {
+    try {
+      const name = steps > 0 ? await canUndo() : null;
+      if (!gone) {
+        undoable = steps > 0 ? name : null;
+      }
+    } catch (e) {
+      console.warn("could not read the undo status:", e);
     }
   }
 
@@ -125,11 +193,13 @@
         failure = { title: "Couldn't load the next card", message: messageOf(e), retry: () => void load() };
       }
     }
+    void refreshUndo();
   }
 
   function reveal(): void {
     if (current && !revealed && !busy && !failure) {
       revealed = true;
+      playAll(current.answerAv);
     }
   }
 
@@ -153,8 +223,140 @@
       }
       return;
     }
+    steps++;
     if (!gone) {
       await load();
+    }
+  }
+
+  /** Undoes the last change made on this screen; its card shows again (on its question side). */
+  async function undoLast(): Promise<void> {
+    if (busy || failure || steps === 0 || undoable === null) {
+      return;
+    }
+    busy = true;
+    sound.stop();
+    try {
+      await undo();
+      steps--;
+    } catch (e) {
+      if (!gone) {
+        busy = false;
+        failure = { title: "Couldn't undo", message: messageOf(e), retry: retryAfter(() => void undoLast()) };
+      }
+      return;
+    }
+    if (!gone) {
+      await load();
+    }
+  }
+
+  /** A failure's Try again: clears the failure, then runs `action`. */
+  function retryAfter(action: () => void): () => void {
+    return () => {
+      failure = undefined;
+      action();
+    };
+  }
+
+  /**
+   * Runs a change of the card menu on the card shown (`what` names it in an error). Each
+   * change is set, not toggled, so Try again after a change that was saved changes nothing.
+   * `leaves`: the card goes (bury, suspend): the next card loads.
+   */
+  async function change(what: string, run: (card: ReviewCard) => Promise<void>, leaves = false): Promise<void> {
+    const card = current;
+    if (!card || busy || failure) {
+      return;
+    }
+    busy = true;
+    try {
+      await run(card);
+    } catch (e) {
+      if (!gone) {
+        busy = false;
+        failure = {
+          title: `Couldn't ${what}`,
+          message: messageOf(e),
+          retry: retryAfter(() => void change(what, run, leaves)),
+        };
+      }
+      return;
+    }
+    steps++;
+    if (gone) {
+      return;
+    }
+    if (leaves) {
+      await load();
+    } else {
+      busy = false;
+      void refreshUndo();
+    }
+  }
+
+  function chooseFlag(next: Flag): void {
+    void change("flag the card", async (card) => {
+      await setFlag(card.card.card!.id, next);
+      if (current === card) {
+        flag = next;
+      }
+    });
+  }
+
+  function toggleMark(): void {
+    const want = !marked;
+    void change(want ? "mark the note" : "unmark the note", async (card) => {
+      await setMarked(card.card.card!.noteId, want);
+      if (current === card) {
+        marked = want;
+      }
+    });
+  }
+
+  function hide(kind: "bury" | "suspend", scope: Scope): void {
+    void change(
+      `${kind} the ${scope}`,
+      async (card) => {
+        sound.stop();
+        const ids = [scope === "card" ? card.card.card!.id : card.card.card!.noteId];
+        await (kind === "bury" ? bury(ids, scope) : suspend(ids, scope));
+      },
+      true,
+    );
+  }
+
+  function showInfo(): void {
+    if (current?.card.card) {
+      nav.push({ name: "card-info", props: { title: "Card Info", cardId: current.card.card.id } });
+    }
+  }
+
+  /**
+   * A tap on the card: shows the answer; with tap zones on, a tap on the answer side
+   * answers, Again on the left third and Good elsewhere. `x`: where across the card (0–1).
+   */
+  function tapped(x: unknown): void {
+    if (!revealed) {
+      reveal();
+      return;
+    }
+    if (!settings.tapZones) {
+      return;
+    }
+    const at = typeof x === "number" && x >= 0 && x <= 1 ? x : 0.5;
+    void rate(at < 1 / 3 ? 0 : 2);
+  }
+
+  /** A play button of the card ("q:0": the question's first sound) plays that sound. */
+  function replay(ref: unknown): void {
+    const match = typeof ref === "string" ? /^([qa]):(\d+)$/.exec(ref) : null;
+    if (!current || !match) {
+      return;
+    }
+    const tag = (match[1] === "q" ? current.questionAv : current.answerAv)[Number(match[2])];
+    if (tag?.kind === "sound" && tag.url) {
+      sound.play([tag.url]);
     }
   }
 
@@ -173,7 +375,7 @@
    * the token of the page rendered last (a page the frame went to has none).
    */
   function onmessage(event: MessageEvent): void {
-    const data = event.data as { pocketCard?: unknown; token?: unknown; href?: unknown } | null;
+    const data = event.data as { pocketCard?: unknown; token?: unknown; href?: unknown; x?: unknown; sound?: unknown } | null;
     if (!frame || event.source !== frame.contentWindow || !page || data?.token !== page.token) {
       return;
     }
@@ -182,7 +384,9 @@
       // An opaque origin: "*" is the only target that reaches it (the token says it is our page).
       frame.contentWindow?.postMessage({ pocketMedia: page.blobs }, "*");
     } else if (type === "tap") {
-      reveal();
+      tapped(data.x);
+    } else if (type === "play") {
+      replay(data.sound);
     } else if (type === "link") {
       openLink(data.href);
     } else if (type === "ready") {
@@ -205,7 +409,14 @@
 
   /** A hardware keyboard: space or Enter shows the answer, 1–4 answer. */
   function onkeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || nav.current.name !== "study") {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      menuOpen ||
+      nav.current.name !== "study"
+    ) {
       return;
     }
     if ((event.key === " " || event.key === "Enter") && !revealed && !(event.target instanceof HTMLButtonElement)) {
@@ -229,6 +440,7 @@
       gone = true;
       scheme.removeEventListener("change", update);
       themes.disconnect();
+      sound.stop();
       current?.release();
     };
   });
@@ -236,13 +448,32 @@
 
 <svelte:window {onmessage} {onkeydown} />
 
-<div class="study" class:night>
+<div
+  class="study"
+  class:night
+  data-card-id={current?.card.card ? String(current.card.card.id) : undefined}
+  data-note-id={current?.card.card ? String(current.card.card.noteId) : undefined}
+>
   <NavBar {title}>
     {#snippet trailing()}
-      <button type="button" class="bar-button" aria-label="Undo" disabled>
+      <button
+        type="button"
+        class="bar-button"
+        aria-label="Undo"
+        title={undoable ? `Undo ${undoable}` : undefined}
+        disabled={undoable === null || busy || !!failure}
+        onclick={() => void undoLast()}
+      >
         <Icon name="undo" size={24} weight={2} />
       </button>
-      <button type="button" class="bar-button" aria-label="More" disabled>
+      <button
+        type="button"
+        class="bar-button"
+        aria-label="More"
+        aria-haspopup="dialog"
+        disabled={!current || busy || !!failure}
+        onclick={() => (menuOpen = true)}
+      >
         <Icon name="more" size={24} weight={1.8} />
       </button>
     {/snippet}
@@ -259,6 +490,19 @@
   </div>
 
   <div class="card-area">
+    {#if current && flag !== 0}
+      <div
+        class="flag-strip"
+        data-testid="card-flag"
+        data-flag={flag}
+        style:background={FLAGS[flag - 1].colour}
+        role="img"
+        aria-label="{FLAGS[flag - 1].name} flag"
+      ></div>
+    {/if}
+    {#if current && marked}
+      <span class="marked" data-testid="card-marked" role="img" aria-label="Marked">★</span>
+    {/if}
     {#if page && strays > MAX_STRAYS}
       <p class="stray">This card keeps opening another page, so it can't be shown.</p>
     {:else if page}
@@ -293,7 +537,9 @@
             disabled={busy}
             onclick={() => void rate(rating)}
           >
-            <span class="interval" data-interval>{current?.intervals[rating]}</span>
+            {#if settings.showIntervals}
+              <span class="interval" data-interval>{current?.intervals[rating]}</span>
+            {/if}
             <span class="label" data-label>{name}</span>
           </button>
         {/each}
@@ -303,6 +549,18 @@
     {/if}
   </div>
 </div>
+
+<CardMenu
+  open={menuOpen}
+  {flag}
+  {marked}
+  onclose={() => (menuOpen = false)}
+  onflag={chooseFlag}
+  onmark={toggleMark}
+  onbury={(scope) => hide("bury", scope)}
+  onsuspend={(scope) => hide("suspend", scope)}
+  oninfo={showInfo}
+/>
 
 <style>
   .study {
@@ -373,6 +631,30 @@
     position: relative;
     flex: 1;
     min-height: 0;
+  }
+
+  /* The card's flag: a strip of its colour along the card's top (over the frame). */
+  .flag-strip {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    height: 5px;
+    pointer-events: none;
+  }
+
+  /* A marked note: a yellow star in the card's top corner, as in Anki. */
+  .marked {
+    position: absolute;
+    top: 8px;
+    right: calc(var(--safe-right) + 10px);
+    z-index: 1;
+    font-size: 26px;
+    line-height: 1;
+    color: #ffcc00;
+    -webkit-text-stroke: 1px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
   }
 
   iframe {
