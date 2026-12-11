@@ -7,9 +7,10 @@ permissions:
   contents: read
   pages: write
   id-token: write
+# A deploy in progress finishes; a newer push waits for it (GitHub's recommendation for Pages).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest

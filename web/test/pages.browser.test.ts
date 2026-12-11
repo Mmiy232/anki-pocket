@@ -39,4 +39,8 @@ test("sub-path site becomes cross-origin isolated, imports a deck and answers a 
   await expect(page.locator("#status")).toContainText("engine heap:");
   await expect(page.locator("#error")).toHaveText("");
   expect(errors).toEqual([]);
+  // AGPL: the page offers its source.
+  const source = page.getByRole("link", { name: "Source code (AGPL-3.0)" });
+  await expect(source).toBeVisible();
+  await expect(source).toHaveAttribute("href", "https://github.com/Mmiy232/anki-pocket");
 });

@@ -14,7 +14,7 @@
 import { call } from "./client";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE } from "./ops";
 import { ImportAnkiPackageOptions, ImportAnkiPackageRequest, ImportResponse } from "./proto/anki/import_export_pb";
-import { IMPORT_DIR, openCollection } from "./storage";
+import { holdImportDir, IMPORT_DIR, openCollection } from "./storage";
 
 export { IMPORT_DIR };
 
@@ -44,8 +44,10 @@ export interface ImportResult {
  */
 export function importPackage(file: File, onProgress: (p: ImportProgress) => void): Promise<ImportResult> {
   // One import at a time: they share one temp copy per file name and one worker write
-  // handle, so two at once would clobber each other.
-  const run = queue.then(() => importNow(file, onProgress));
+  // handle, so two at once would clobber each other. From now until its copy is
+  // removed, opening the collection leaves the import folder alone.
+  const release = holdImportDir();
+  const run = queue.then(() => importNow(file, onProgress)).finally(release);
   queue = run.then(
     () => {},
     () => {},

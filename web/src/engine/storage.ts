@@ -7,7 +7,7 @@
 // `navigator.storage.getDirectory()` sees /anki/collection.anki2 as "collection.anki2"
 // and /anki/collection.media/x.jpg as "collection.media" -> "x.jpg".
 
-import { call, openEngine } from "./client";
+import { call, EngineError, openEngine } from "./client";
 import { DIR_CLEAR, MOUNT_OPFS } from "./ops";
 import { CloseCollectionRequest, OpenCollectionRequest } from "./proto/anki/collection_pb";
 
@@ -27,6 +27,25 @@ export const OPEN_TIMEOUT_MS = 30_000;
 
 /** The open collection: which engine start it belongs to, and the open in progress or done. */
 let open: { engine: Promise<void>; done: Promise<void> } | undefined;
+
+/** Imports queued or running (see `holdImportDir`). */
+let importDirUsers = 0;
+
+/**
+ * Marks IMPORT_DIR as in use until the returned function is called: while it is,
+ * opening the collection does not clear the folder. importer.ts holds it from the
+ * moment an import is queued until its copy is removed.
+ */
+export function holdImportDir(): () => void {
+  importDirUsers++;
+  let released = false;
+  return () => {
+    if (!released) {
+      released = true;
+      importDirUsers--;
+    }
+  };
+}
 
 export interface OpenCollectionOptions {
   /** Limit for each of the two steps that can hang (see OPEN_TIMEOUT_MS). */
@@ -70,17 +89,33 @@ async function openOn(engine: Promise<void>, timeoutMs: number): Promise<void> {
     { timeoutMs },
   );
   // A crash (or iOS killing the app) during an import leaves its partial copy behind,
-  // and it would count against the storage quota for good. Nothing imports yet: this
-  // runs once per engine start, before openCollection() returns.
-  await call(DIR_CLEAR, new TextEncoder().encode(IMPORT_DIR)).catch((e) =>
-    console.warn(`could not clear ${IMPORT_DIR}:`, e),
-  );
+  // and it would count against the storage quota for good. This runs on every open
+  // (each engine start, and again after closeCollection()), so it is skipped while an
+  // import is queued or running: that import's copy lives there.
+  if (importDirUsers === 0) {
+    await call(DIR_CLEAR, new TextEncoder().encode(IMPORT_DIR)).catch((e) =>
+      console.warn(`could not clear ${IMPORT_DIR}:`, e),
+    );
+  }
 }
 
 /** Closes the collection (checkpoints the WAL into collection.anki2). The engine keeps running. */
 export async function closeCollection(): Promise<void> {
+  // An open still in progress would race this close to the engine: let it finish.
+  await open?.done.catch(() => {});
+  const closing = open;
   open = undefined;
-  await call("closeCollection", new CloseCollectionRequest({ downgradeToSchema11: false }).toBinary());
+  try {
+    await call("closeCollection", new CloseCollectionRequest({ downgradeToSchema11: false }).toBinary());
+  } catch (e) {
+    // rslib's closeCollection only fails when no collection is open ("CollectionNotOpen");
+    // any other failure (the engine never got the call) leaves it open as it was.
+    const notOpen = e instanceof EngineError && e.message === "CollectionNotOpen";
+    if (!notOpen && open === undefined) {
+      open = closing;
+    }
+    throw e;
+  }
 }
 
 /** Bytes this origin uses and may use, as the browser estimates them. */
