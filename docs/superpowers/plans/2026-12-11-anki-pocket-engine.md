@@ -171,3 +171,17 @@ Phase 2 (AnkiMobile-style screens) and Phase 3 (PWA + GitHub Pages) get their ow
 - 5 cards answered, the app force-quit and reopened: every answer was kept.
 
 An earlier failed import ("invalid Zip archive: Could not find EOCD") was a non-Anki file picked by mistake, not an engine fault. Phase 2 should reject such files with a plain message.
+
+## Carried into Phase 2
+
+From the Phase 1 reviews, still to do:
+- Storage layer: retry the collection open with backoff, and hold a Web Lock so only one tab or engine owns the collection.
+- One "engine died" path: restart the engine automatically after an abort (for example thread-pool exhaustion), rejecting pending calls.
+- Study screen: keep the card on screen until `answer()` succeeds, and test a retry after failure.
+- Media: tie blob URL lifetime to each card; decode HTML entities in `src`; serve media through the service worker.
+- Card iframe: add a CSP (`default-src 'self' blob: data:`) once reviewer scripts run in it.
+- Import: reject a picked file that is not an Anki package with a plain message.
+- Backups: do not use rslib `createBackup` on big collections (it reads the whole file into memory); export to Files instead. A real export must reopen the collection afterwards.
+- Size: ship English-only translations to cut the first download.
+- Offline: merge the COI service worker into a caching service worker (Phase 3).
+- Repo: decide how to store engine builds (each rebuild adds about 23 MB to public history).
