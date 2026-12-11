@@ -250,10 +250,26 @@ async function reviewAnswer(rating: Rating): Promise<void> {
   if (!shown) {
     throw new Error("no card on screen");
   }
+  // Clear the card and the buttons before waiting: a second tap finds nothing to answer.
   const card: QueuedCard = shown.card;
-  await answer(card, rating);
   shown = undefined;
+  answerRow().replaceChildren();
+  await answer(card, rating);
   await reviewNext(deckOnScreen!);
+}
+
+/** Test helper: answers the card on screen twice, at once or one after the other. */
+async function reviewAnswerTwice(rating: Rating, concurrent: boolean): Promise<void> {
+  const card = shown?.card;
+  if (!card) {
+    throw new Error("no card on screen");
+  }
+  if (concurrent) {
+    await Promise.all([answer(card, rating), answer(card, rating)]);
+  } else {
+    await answer(card, rating);
+    await answer(card, rating);
+  }
 }
 
 async function reviewCounts(deckId: string) {
@@ -283,6 +299,7 @@ const spike = {
   reviewNext,
   reviewShowAnswer,
   reviewAnswer,
+  reviewAnswerTwice,
   reviewCounts,
   importPickedConcurrently,
   kill,

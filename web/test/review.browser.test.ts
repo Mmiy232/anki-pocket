@@ -93,3 +93,13 @@ test("intervals labels non-empty", async ({ page }) => {
   await expect(buttons).toHaveCount(4);
   expect(await buttons.allInnerTexts()).toEqual(shown!.intervals.map((label) => expect.stringContaining(label)));
 });
+
+for (const concurrent of [true, false]) {
+  test(`answering the same card twice counts once (${concurrent ? "at once" : "one after the other"})`, async ({ page }) => {
+    const deckId = await loadDeck(page);
+    const shown = await page.evaluate((id) => window.spike.reviewNext(id), deckId);
+    await page.evaluate((c) => window.spike.reviewAnswerTwice(2, c), concurrent);
+    expect(await page.evaluate((cid) => window.spike.cardReps(cid), shown!.cardId)).toBe(1);
+    expect((await page.evaluate((id) => window.spike.reviewCounts(id), deckId)).newCount).toBe(19);
+  });
+}

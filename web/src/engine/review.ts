@@ -76,8 +76,28 @@ export async function nextCard(deckId: bigint): Promise<ReviewCard | null> {
   };
 }
 
-/** Answers `card` (a QueuedCard `nextCard` returned): 0 Again, 1 Hard, 2 Good, 3 Easy. */
-export async function answer(card: QueuedCard, rating: Rating): Promise<void> {
+/** Answers in flight or done, by card: a second call for the same card must not reach the engine. */
+const answered = new WeakMap<QueuedCard, Promise<void>>();
+
+/**
+ * Answers `card` (a QueuedCard `nextCard` returned): 0 Again, 1 Hard, 2 Good, 3 Easy.
+ * A card is answered once: calling again with the same card (a double tap, or a call
+ * while the first is still running) sends nothing to the engine and resolves when the
+ * first answer has (with its error, if it failed). If the first answer failed the
+ * card may be answered again.
+ */
+export function answer(card: QueuedCard, rating: Rating): Promise<void> {
+  const earlier = answered.get(card);
+  if (earlier) {
+    return earlier;
+  }
+  const run = answerNow(card, rating);
+  answered.set(card, run);
+  run.catch(() => answered.delete(card));
+  return run;
+}
+
+async function answerNow(card: QueuedCard, rating: Rating): Promise<void> {
   const states = card.states;
   if (!card.card || !states) {
     throw new Error("card has no scheduling states");
