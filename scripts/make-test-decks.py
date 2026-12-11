@@ -45,6 +45,10 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3. "TTS card [anki:tts lang=en_US]Hello[/anki:tts]" / "TTS answer" (text to speech: ignored)
     4. "Missing sound card[sound:missing.mp3]" (no such file) / "Missing sound answer"
   beep.mp3 and chime.mp3 are tiny valid MP3 files: frames of silence (MPEG-1 Layer III).
+- hint.apkg: deck "Pocket Hint", 1 note of the note type "Pocket Hint" (fields Front, Hint,
+  Back; front template `{{Front}}<br>{{hint:Hint}}`): front "Hint card", hint "Hint text",
+  back "Hint answer". rslib renders the hint as Anki does: `<a class=hint href="#"
+  onclick=...>Hint</a>` and a hidden `<div id="hint..." class=hint>Hint text</div>`.
 
 In small and big the first note's front is `ما هو القلب؟<br><img src="قلب.jpg">`.
 Images are real, decodable JPEG and PNG files of random noise (noise barely
@@ -54,7 +58,7 @@ import copies all of them. Notes have fixed guids, so a re-import matches them.
 Runs in WSL with Anki's Python package in a venv:
     python3 -m venv /root/venv-anki
     /root/venv-anki/bin/pip install anki==26.11 pillow numpy
-    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features|links|sound]
+    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features|links|sound|hint]
 Same seed, same images: re-running gives the same media bytes.
 """
 
@@ -153,6 +157,9 @@ SOUND_NOTES = [
     ("TTS card [anki:tts lang=en_US]Hello[/anki:tts]", "TTS answer"),
     ("Missing sound card[sound:missing.mp3]", "Missing sound answer"),
 ]
+
+HINT = "Pocket Hint"
+HINT_NOTE = {"Front": "Hint card", "Hint": "Hint text", "Back": "Hint answer"}
 
 # Bytes per pixel of a noise JPEG at quality 92 (measured once at start-up).
 JPEG_QUALITY = 92
@@ -452,11 +459,48 @@ def build_sound(out_dir: Path) -> Path:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def build_hint(out_dir: Path) -> Path:
+    """hint.apkg: a card with a hint field ({{hint:Hint}}), no media, no scheduling."""
+    work = Path(tempfile.mkdtemp(prefix="ap-deck-hint-"))
+    try:
+        col = Collection(str(work / "collection.anki2"))
+        deck_id = col.decks.id(HINT)
+        models = col.models
+        notetype = models.new(HINT)
+        for name in HINT_NOTE:
+            models.add_field(notetype, models.new_field(name))
+        template = models.new_template("Card 1")
+        template["qfmt"] = "{{Front}}<br>{{hint:Hint}}"
+        template["afmt"] = "{{FrontSide}}<hr id=answer>{{Back}}"
+        models.add_template(notetype, template)
+        models.add(notetype)
+        note = col.new_note(models.by_name(HINT))
+        note.guid = "ap-hint-00"
+        for name, value in HINT_NOTE.items():
+            note[name] = value
+        col.add_note(note, deck_id)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / "hint.apkg"
+        col.export_anki_package(
+            out_path=str(out),
+            options=ExportAnkiPackageOptions(
+                with_scheduling=False, with_deck_configs=False, with_media=False, legacy=False
+            ),
+            limit=DeckIdLimit(deck_id),
+        )
+        col.close()
+        print(f"hint: wrote {out} ({out.stat().st_size} bytes)", flush=True)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     default_out = Path(__file__).resolve().parent.parent / "testdata"
     parser.add_argument("out_dir", nargs="?", type=Path, default=default_out)
-    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features", "links", "sound"]))
+    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features", "links", "sound", "hint"]))
     args = parser.parse_args()
 
     jpeg_bpp = measure_jpeg_bpp(np.random.default_rng(0))
@@ -474,6 +518,8 @@ def main() -> int:
         build_features(args.out_dir, np.random.default_rng(len(DECKS) + 1), jpeg_bpp)
     if args.only in (None, "sound"):
         build_sound(args.out_dir)
+    if args.only in (None, "hint"):
+        build_hint(args.out_dir)
     return 0
 
 

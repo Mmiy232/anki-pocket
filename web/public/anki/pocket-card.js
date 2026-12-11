@@ -14,7 +14,8 @@
 // "tap", x } (x: where across the card, 0 left edge to 1 right edge, for the tap zones),
 // { pocketCard: "link", href } (a link the app may open outside), { pocketCard: "play",
 // sound: "q:0" } (a sound's play button: the app plays it), { pocketCard: "ready" }
-// (media in place, math typeset).
+// (media in place, math typeset). A hint field's link shows its hint here (as Anki's own
+// inline handler would, which the CSP blocks); it is no tap and no link.
 // From the app: { pocketMedia: { [media token]: Blob } } and { pocketMathJax: { config,
 // script, fonts: { [file name]: Blob } } } (Anki's MathJax configuration, MathJax's
 // combined component and its fonts).
@@ -134,6 +135,20 @@
     return { link, linkLike, keepDefault: ownDefault && !mayHideLink };
   }
 
+  /**
+   * Anki's hint field ({{hint:Field}}): rslib renders `<a class=hint href="#" onclick=...>`
+   * and right after it the hidden `<div id="hint..." class=hint>`. Its onclick (hide the
+   * link, show the div) is inline, which the card's CSP blocks: this does it instead.
+   * Returns the div of `link` when it is such a hint link.
+   */
+  function hintTextOf(link) {
+    if (link.localName !== "a" || link.namespaceURI !== HTML || !link.classList.contains("hint")) {
+      return null;
+    }
+    const text = link.nextElementSibling;
+    return text?.localName === "div" && text.classList.contains("hint") ? text : null;
+  }
+
   // No click navigates this frame (it would leave the card, and reach the network). Every
   // click's default is cancelled, except on an element whose default the card needs, when
   // the click went through nothing that may hold a link (see `clicked`). A link within the
@@ -147,6 +162,13 @@
         event.preventDefault();
       }
       if (link) {
+        // A hint shows its text, as in Anki (no tap: the answer stays hidden).
+        const hintText = hintTextOf(link);
+        if (hintText) {
+          link.style.display = "none";
+          hintText.style.display = "block";
+          return;
+        }
         let url;
         try {
           url = new URL(hrefOf(link), document.baseURI);

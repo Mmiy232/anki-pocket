@@ -8,7 +8,8 @@
 // <base href> to another site and an in-card "#x" link, one with an <a> without href, one
 // with an SVG link reached only through a <use> instance, one with a checkbox and its label,
 // then three SVG links reached through a <use> of a <use> (or of a <g> holding one) inside a
-// <summary>, a <button> and a <label>.
+// <summary>, a <button> and a <label>; hint.apkg = "Pocket Hint": one card with a hint field
+// ({{hint:Hint}}: a "Hint" link that shows the hidden "Hint text").
 // Each test gets a fresh browser context, so the collection starts empty.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,7 @@ const SMALL = `${TESTDATA}small.apkg`;
 const FEATURES = `${TESTDATA}features.apkg`;
 const NESTED = `${TESTDATA}nested.apkg`;
 const LINKS = `${TESTDATA}links.apkg`;
+const HINT = `${TESTDATA}hint.apkg`;
 
 const CONGRATS = "Congratulations! You have finished this deck for now.";
 
@@ -28,7 +30,7 @@ test.fixme(
 );
 
 test.beforeAll(() => {
-  for (const deck of [SMALL, FEATURES, NESTED, LINKS]) {
+  for (const deck of [SMALL, FEATURES, NESTED, LINKS, HINT]) {
     if (!existsSync(deck)) {
       throw new Error(`${deck} missing: run scripts/make-test-decks.py in WSL (see its header)`);
     }
@@ -556,6 +558,36 @@ test("links and refreshes in a card stay on the card", async ({ page }) => {
     "https://example.com/use",
   ]);
   expect(outside).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a hint field shows its hint, as in Anki, without showing the answer", async ({ page }) => {
+  await recordOpens(page);
+  const errors: string[] = [];
+  await openApp(page, errors);
+  await importDeck(page, HINT);
+  await study(page, "Pocket Hint");
+  await expectCard(page, "Hint card");
+  const hint = card(page).locator("div.hint");
+  await expect(hint).toBeHidden();
+  await card(page)
+    .locator("body")
+    .evaluate(() => ((window as unknown as { mark: number }).mark = 1));
+
+  // Anki's own handler (an inline onclick, which the card's CSP blocks): the link goes,
+  // the hint shows.
+  await card(page).getByRole("link", { name: "Hint" }).click();
+  await expect(hint).toBeVisible();
+  await expect(hint).toHaveText("Hint text");
+  await expect(card(page).locator("a.hint")).toBeHidden();
+  // Not a tap (no answer), not a link to open, and the frame keeps its page.
+  await page.waitForTimeout(500);
+  await expect(showAnswer(page)).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([]);
+  expect(await card(page).locator("body").evaluate(() => (window as unknown as { mark?: number }).mark)).toBe(1);
+
+  await showAnswer(page).click();
+  await expectCard(page, "Hint answer");
   expect(errors).toEqual([]);
 });
 
