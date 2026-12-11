@@ -165,4 +165,9 @@ Phase 2 (AnkiMobile-style screens) and Phase 3 (PWA + GitHub Pages) get their ow
 
 ## Gate result
 
-(filled in after Task 7)
+**Passed on 2026-12-11** on the user's iPhone (iOS 17+ Safari, installed to the Home Screen) from https://mmiy232.github.io/anki-pocket/:
+- `crossOriginIsolated: true` through the COI service worker; storage quota about 2.6 GB.
+- A real Anki deck imported from the Files app.
+- 5 cards answered, the app force-quit and reopened: every answer was kept.
+
+An earlier failed import ("invalid Zip archive: Could not find EOCD") was a non-Anki file picked by mistake, not an engine fault. Phase 2 should reject such files with a plain message.
