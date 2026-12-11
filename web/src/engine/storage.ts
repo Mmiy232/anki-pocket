@@ -18,20 +18,32 @@ export const MEDIA_DB_PATH = `${COLLECTION_DIR}/collection.media.db2`;
 /** Where importer.ts copies packages before importing them. */
 export const IMPORT_DIR = `${COLLECTION_DIR}/import`;
 
+/**
+ * How long mounting OPFS, and then opening the collection, may each take. The WASMFS
+ * OPFS backend can block the engine Worker for good when OPFS misbehaves; past this
+ * the engine is stopped and openCollection() rejects, so the page can say so.
+ */
+export const OPEN_TIMEOUT_MS = 30_000;
+
 /** The open collection: which engine start it belongs to, and the open in progress or done. */
 let open: { engine: Promise<void>; done: Promise<void> } | undefined;
+
+export interface OpenCollectionOptions {
+  /** Limit for each of the two steps that can hang (see OPEN_TIMEOUT_MS). */
+  timeoutMs?: number;
+}
 
 /**
  * Starts the engine if needed, mounts OPFS and opens the collection at
  * /anki/collection.anki2 (rslib creates a new one if the file is absent).
  * Calling it again while the collection is open (or opening) does nothing more.
  */
-export function openCollection(): Promise<void> {
+export function openCollection(options: OpenCollectionOptions = {}): Promise<void> {
   // openEngine() returns the same promise until the engine is closed, so a new one
   // means a new engine (for example after closeEngine()) whose collection is not open.
   const engine = openEngine();
   if (open?.engine !== engine) {
-    const done = openOn(engine).catch((e) => {
+    const done = openOn(engine, options.timeoutMs ?? OPEN_TIMEOUT_MS).catch((e) => {
       if (open?.done === done) {
         open = undefined;
       }
@@ -42,12 +54,12 @@ export function openCollection(): Promise<void> {
   return open.done;
 }
 
-async function openOn(engine: Promise<void>): Promise<void> {
+async function openOn(engine: Promise<void>, timeoutMs: number): Promise<void> {
   // Ask the browser not to evict our data. A refusal is not an error: iOS decides
   // by its own rules (home-screen apps keep their storage).
   await navigator.storage?.persist?.().catch(() => false);
   await engine;
-  await call(MOUNT_OPFS);
+  await call(MOUNT_OPFS, undefined, { timeoutMs });
   await call(
     "openCollection",
     new OpenCollectionRequest({
@@ -55,6 +67,7 @@ async function openOn(engine: Promise<void>): Promise<void> {
       mediaFolderPath: MEDIA_FOLDER_PATH,
       mediaDbPath: MEDIA_DB_PATH,
     }).toBinary(),
+    { timeoutMs },
   );
   // A crash (or iOS killing the app) during an import leaves its partial copy behind,
   // and it would count against the storage quota for good. Nothing imports yet: this

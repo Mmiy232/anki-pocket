@@ -49,8 +49,10 @@ class WorkerTransport implements Transport {
     });
   }
 
+  /** Stops the Worker; requests still waiting for it fail with "engine stopped". */
   terminate(): void {
     this.worker.terminate();
+    this.failAll("engine stopped");
   }
 }
 
@@ -105,21 +107,57 @@ export function closeEngine(): void {
   opened = undefined;
 }
 
+export interface CallOptions {
+  /**
+   * Give up after this many milliseconds: the call rejects with EngineError and the
+   * engine is stopped (closeEngine), because a call that never returns leaves the
+   * engine Worker blocked for good. Default: no limit.
+   */
+  timeoutMs?: number;
+}
+
 /**
  * Calls a backend method by the name Anki's pages use (`getDeckNames`, `openCollection`, ...).
  * `input` is the encoded request message; the result is the encoded response message.
  */
-export async function call(method: string, input: Uint8Array = new Uint8Array()): Promise<Uint8Array> {
-  return send({ id: nextId++, method, input });
+export async function call(
+  method: string,
+  input: Uint8Array = new Uint8Array(),
+  options: CallOptions = {},
+): Promise<Uint8Array> {
+  return send({ id: nextId++, method, input }, options.timeoutMs);
 }
 
-async function send(req: EngineRequest): Promise<Uint8Array> {
-  if (!transport) {
+async function send(req: EngineRequest, timeoutMs?: number): Promise<Uint8Array> {
+  const t = transport;
+  if (!t) {
     throw new EngineError(-1, "engine not open");
   }
-  const res = await transport.request(req);
+  const res = await (timeoutMs === undefined ? t.request(req) : requestWithTimeout(t, req, timeoutMs));
   if (!res.ok) {
     throw new EngineError(res.kind, res.message);
   }
   return res.output;
+}
+
+/** `t.request(req)`, or after `timeoutMs` an EngineError, and the engine stopped. */
+function requestWithTimeout(t: Transport, req: EngineRequest, timeoutMs: number): Promise<EngineResponse> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new EngineError(-1, `${req.method} did not finish within ${timeoutMs} ms; the engine was stopped`));
+      if (transport === t) {
+        closeEngine();
+      }
+    }, timeoutMs);
+    t.request(req).then(
+      (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
 }
