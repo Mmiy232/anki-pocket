@@ -4,13 +4,17 @@
 Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
 - small.apkg: deck "Pocket Small", 20 Basic notes, 5 images (one is قلب.jpg)
 - big.apkg:   deck "Pocket Big", 20 000 Basic notes, 3 000 images, about 1.2 GB
-- nested.apkg: subdecks, no media (for the deck list tests):
+- nested.apkg: subdecks, no media, with scheduling (for the deck list tests):
     Pocket Nested                     (no cards of its own)
-    Pocket Nested::Child              3 Basic notes
-    Pocket Nested::Child::Grandchild  2 Basic notes
-    Pocket Nested::Later              2 Basic notes
-  (An import with Anki's default options makes every card new, so a deck with nothing
-  due is made by the tests, by studying it.)
+    Pocket Nested::Child              3 new notes
+    Pocket Nested::Child::Grandchild  2 new notes
+    Pocket Nested::Later              2 notes studied (Easy): nothing due today
+- progress.apkg: deck "Pocket Progress" with learning progress, exported with
+  scheduling and deck options (as a user moves their own decks from Anki desktop):
+    8 Basic notes: 5 studied (answered Easy, so they have reviews in the review log),
+    3 of those due again today, 2 due in days; 3 still new. The deck's options
+    "Pocket Progress" allow 2 new cards a day. Imported with its progress and options
+    it shows 2 new, 0 learning, 3 due; without them, 8 new.
 
 In small and big the first note's front is `ما هو القلب؟<br><img src="قلب.jpg">`.
 Images are real, decodable JPEG and PNG files of random noise (noise barely
@@ -20,7 +24,7 @@ import copies all of them. Notes have fixed guids, so a re-import matches them.
 Runs in WSL with Anki's Python package in a venv:
     python3 -m venv /root/venv-anki
     /root/venv-anki/bin/pip install anki==26.11 pillow numpy
-    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested]
+    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress]
 Same seed, same images: re-running gives the same media bytes.
 """
 
@@ -56,6 +60,13 @@ NESTED_DECKS = {
     "Child::Grandchild": 2,
     "Later": 2,
 }
+NESTED_STUDIED = "Later"  # its cards are answered Easy: due in days
+
+PROGRESS = "Pocket Progress"
+PROGRESS_NOTES = 8
+PROGRESS_STUDIED = 5  # answered Easy
+PROGRESS_DUE_TODAY = 3  # of the studied ones
+PROGRESS_NEW_PER_DAY = 2
 
 # Bytes per pixel of a noise JPEG at quality 92 (measured once at start-up).
 JPEG_QUALITY = 92
@@ -144,8 +155,37 @@ def build(kind: str, out_dir: Path, rng: np.random.Generator, jpeg_bpp: float) -
         shutil.rmtree(work, ignore_errors=True)
 
 
+def study_all_easy(col: Collection, deck_id: int, limit: int | None = None) -> list[int]:
+    """Answers the deck's queued cards Easy (up to `limit`); returns their ids.
+
+    Then clears every deck's "studied today" counts, which an export with scheduling
+    carries along: they would use up today's new cards where the package is imported.
+    It also expands every deck: decks made here come out collapsed, and an export with
+    scheduling carries that along too.
+    """
+    from anki.scheduler.v3 import CardAnswer
+
+    col.decks.select(deck_id)
+    studied: list[int] = []
+    while limit is None or len(studied) < limit:
+        cards = col.sched.get_queued_cards(fetch_limit=1).cards
+        if not cards:
+            break
+        card = col.get_card(cards[0].card.id)
+        card.start_timer()
+        col.sched.answer_card(col.sched.build_answer(card=card, states=cards[0].states, rating=CardAnswer.EASY))
+        studied.append(card.id)
+    for deck in col.decks.all():
+        for key in ("newToday", "revToday", "lrnToday", "timeToday"):
+            deck[key] = [0, 0]
+        deck["collapsed"] = False
+        deck["browserCollapsed"] = False
+        col.decks.save(deck)
+    return studied
+
+
 def build_nested(out_dir: Path) -> Path:
-    """nested.apkg: a parent deck with subdecks (and a sub-subdeck)."""
+    """nested.apkg: a parent deck with subdecks (and a sub-subdeck), one with nothing due."""
     work = Path(tempfile.mkdtemp(prefix="ap-deck-nested-"))
     try:
         col = Collection(str(work / "collection.anki2"))
@@ -160,12 +200,14 @@ def build_nested(out_dir: Path) -> Path:
                 note["Back"] = f"{sub} answer {i + 1}"
                 col.add_note(note, deck_id)
 
+        study_all_easy(col, col.decks.id(f"{NESTED}::{NESTED_STUDIED}"))
+
         out_dir.mkdir(parents=True, exist_ok=True)
         out = out_dir / "nested.apkg"
         col.export_anki_package(
             out_path=str(out),
             options=ExportAnkiPackageOptions(
-                with_scheduling=False, with_deck_configs=False, with_media=False, legacy=False
+                with_scheduling=True, with_deck_configs=False, with_media=False, legacy=False
             ),
             limit=DeckIdLimit(parent_id),
         )
@@ -176,11 +218,55 @@ def build_nested(out_dir: Path) -> Path:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def build_progress(out_dir: Path) -> Path:
+    """progress.apkg: a deck with review history, due reviews and its own options."""
+    work = Path(tempfile.mkdtemp(prefix="ap-deck-progress-"))
+    try:
+        col = Collection(str(work / "collection.anki2"))
+        deck_id = col.decks.id(PROGRESS)
+        basic = col.models.by_name("Basic")
+        for i in range(PROGRESS_NOTES):
+            note = col.new_note(basic)
+            note.guid = f"ap-progress-{i:02d}"
+            note["Front"] = f"Progress question {i + 1}"
+            note["Back"] = f"Progress answer {i + 1}"
+            col.add_note(note, deck_id)
+
+        # Study the first cards (Easy: real reviews in the review log, due in days);
+        # some of them are due again today.
+        studied = study_all_easy(col, deck_id, PROGRESS_STUDIED)
+        col.sched.set_due_date(studied[:PROGRESS_DUE_TODAY], "0")
+
+        # The deck's own options.
+        config_id = col.decks.add_config_returning_id(PROGRESS)
+        config = col.decks.get_config(config_id)
+        config["new"]["perDay"] = PROGRESS_NEW_PER_DAY
+        col.decks.update_config(config)
+        deck = col.decks.get(deck_id)
+        col.decks.set_config_id_for_deck_dict(deck, config_id)
+        col.decks.save(deck)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / "progress.apkg"
+        col.export_anki_package(
+            out_path=str(out),
+            options=ExportAnkiPackageOptions(
+                with_scheduling=True, with_deck_configs=True, with_media=False, legacy=False
+            ),
+            limit=DeckIdLimit(deck_id),
+        )
+        col.close()
+        print(f"progress: wrote {out} ({out.stat().st_size} bytes)", flush=True)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     default_out = Path(__file__).resolve().parent.parent / "testdata"
     parser.add_argument("out_dir", nargs="?", type=Path, default=default_out)
-    parser.add_argument("--only", choices=sorted([*DECKS, "nested"]))
+    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress"]))
     args = parser.parse_args()
 
     jpeg_bpp = measure_jpeg_bpp(np.random.default_rng(0))
@@ -190,6 +276,8 @@ def main() -> int:
             build(kind, args.out_dir, np.random.default_rng(seed), jpeg_bpp)
     if args.only in (None, "nested"):
         build_nested(args.out_dir)
+    if args.only in (None, "progress"):
+        build_progress(args.out_dir)
     return 0
 
 

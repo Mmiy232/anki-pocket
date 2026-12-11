@@ -4,7 +4,7 @@
 
 import { ensureIsolation } from "./coi";
 import { call, closeEngine } from "./engine/client";
-import { importPackage, type ImportProgress } from "./engine/importer";
+import { importPackage, type ImportProgress, type PackageOptions } from "./engine/importer";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, MEMORY } from "./engine/ops";
 import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
@@ -164,7 +164,7 @@ export interface ImportRun {
 }
 
 /** Imports the file picked in #apkg and records its progress reports. */
-async function importPicked(): Promise<ImportRun> {
+async function importPicked(options?: PackageOptions): Promise<ImportRun> {
   const input = document.getElementById("apkg") as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) {
@@ -188,7 +188,7 @@ async function importPicked(): Promise<ImportRun> {
     }
   };
   try {
-    run.result = await importPackage(file, onProgress);
+    run.result = await importPackage(file, onProgress, undefined, options);
   } catch (e) {
     run.error = e instanceof Error ? { name: e.name, message: e.message } : { name: "unknown", message: String(e) };
   }

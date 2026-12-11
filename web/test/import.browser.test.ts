@@ -1,6 +1,7 @@
 // Browser tests for streaming .apkg import (Task 5). Run: npx playwright test import
 // Decks come from scripts/make-test-decks.py (testdata/, git-ignored):
-// small.apkg = 20 notes, 5 images; big.apkg = 20 000 notes, 3 000 images, ~1.2 GB.
+// small.apkg = 20 notes, 5 images; big.apkg = 20 000 notes, 3 000 images, ~1.2 GB;
+// progress.apkg = "Pocket Progress", 8 notes with learning progress and deck options.
 // Each test gets a fresh browser context, so OPFS starts empty.
 import { createReadStream, createWriteStream, existsSync, rmSync, statSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -8,10 +9,12 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserType, type Page, type TestInfo } from "@playwright/test";
 // window.spike and its type come from src/spike.ts.
 import type { ImportRun } from "../src/spike";
+import type { PackageOptions } from "../src/engine/importer";
 
 const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
 const SMALL = `${TESTDATA}small.apkg`;
 const BIG = `${TESTDATA}big.apkg`;
+const PROGRESS = `${TESTDATA}progress.apkg`;
 const MiB = 1024 * 1024;
 
 // Same reason as storage.browser.test.ts: Playwright's Windows WebKit has no usable
@@ -22,7 +25,7 @@ test.fixme(
 );
 
 test.beforeAll(() => {
-  for (const deck of [SMALL, BIG]) {
+  for (const deck of [SMALL, BIG, PROGRESS]) {
     if (!existsSync(deck)) {
       throw new Error(`${deck} missing: run scripts/make-test-decks.py in WSL (see its header)`);
     }
@@ -56,10 +59,20 @@ async function withProfilePage(
   }
 }
 
-/** Picks `path` in the page's file input and imports it. */
-async function importFile(page: Page, path: string): Promise<ImportRun> {
+/** Picks `path` in the page's file input and imports it (with the app's options, or `options`). */
+async function importFile(page: Page, path: string, options?: PackageOptions): Promise<ImportRun> {
   await page.setInputFiles("#apkg", path);
-  return page.evaluate(() => window.spike.importPicked());
+  return page.evaluate((opts) => window.spike.importPicked(opts), options);
+}
+
+/** What the "Pocket Progress" deck shows today, and how many of its cards were ever reviewed. */
+async function progressState(page: Page) {
+  const id = await page.evaluate(() => window.spike.deckIdByName("Pocket Progress"));
+  return {
+    counts: await page.evaluate((did) => window.spike.reviewCounts(did), id),
+    reviewCards: await page.evaluate(() => window.spike.searchCount('deck:"Pocket Progress" is:review')),
+    reviewed: await page.evaluate(() => window.spike.searchCount('deck:"Pocket Progress" prop:reps>0')),
+  };
 }
 
 function expectProgress(run: ImportRun, fileBytes: number): void {
@@ -112,6 +125,39 @@ test("reimport adds no duplicates", async ({ page }) => {
   expect(second.error).toBeUndefined();
   expect(second.result?.notesAdded).toBe(0);
   expect(await page.evaluate(() => window.spike.noteCount())).toBe(20);
+});
+
+test("import keeps learning progress and deck options", async ({ page }) => {
+  // The user moves their own decks: what they learnt and their deck options come along.
+  await load(page);
+  const run = await importFile(page, PROGRESS);
+  expect(run.error).toBeUndefined();
+  expect(run.result).toEqual({ notesAdded: 8, notesUpdated: 0 });
+  expect(await progressState(page)).toEqual({
+    // 3 reviews due today; 2 new of 3, the deck's own limit ("Pocket Progress" options).
+    counts: { newCount: 2, learnCount: 0, reviewCount: 3 },
+    reviewCards: 5,
+    reviewed: 5,
+  });
+});
+
+test("re-import with progress does not restore it for notes imported without it", async ({ page }) => {
+  // What an import without scheduling (the app before this fix) left behind: all new.
+  await load(page);
+  const before = await importFile(page, PROGRESS, { withScheduling: false, withDeckConfigs: false });
+  expect(before.result).toEqual({ notesAdded: 8, notesUpdated: 0 });
+  expect((await progressState(page)).counts).toEqual({ newCount: 8, learnCount: 0, reviewCount: 0 });
+
+  // Importing the same package again, with progress: rslib adds the cards of new notes
+  // only and leaves existing cards as they are, so the progress does not come back.
+  const again = await importFile(page, PROGRESS);
+  expect(again.error).toBeUndefined();
+  expect(again.result?.notesAdded).toBe(0);
+  const after = await progressState(page);
+  console.log(JSON.stringify({ reimport: again.result, after }));
+  expect(after.reviewCards).toBe(0);
+  expect(after.reviewed).toBe(0);
+  expect(after.counts.reviewCount).toBe(0);
 });
 
 test("imports big deck without exhausting memory", async ({ playwright, browserName }, testInfo) => {

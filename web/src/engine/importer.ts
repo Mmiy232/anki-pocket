@@ -11,9 +11,15 @@
 //    file into /anki/collection.media.
 // 3. The copy is removed, also when anything fails.
 
+import type { PlainMessage } from "@bufbuild/protobuf";
 import { call } from "./client";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_STAT, FILE_WRITE } from "./ops";
-import { ImportAnkiPackageOptions, ImportAnkiPackageRequest, ImportResponse } from "./proto/anki/import_export_pb";
+import {
+  ImportAnkiPackageOptions,
+  ImportAnkiPackageRequest,
+  ImportAnkiPackageUpdateCondition,
+  ImportResponse,
+} from "./proto/anki/import_export_pb";
 import { holdImportDir, IMPORT_DIR, openCollection } from "./storage";
 
 export { IMPORT_DIR };
@@ -34,28 +40,55 @@ export interface ImportProgress {
   chunks?: number;
 }
 
+/**
+ * How packages are imported. The user moves their own decks from Anki desktop, so
+ * what they learnt (card states and the review log) and their deck options come
+ * along: withScheduling and withDeckConfigs are on, while Anki desktop's import page
+ * starts with both off (for shared decks). The rest are desktop's defaults:
+ * - mergeNotetypes false: a note type that differs from one already here is added as
+ *   a copy, not merged into it (merging can change existing notes);
+ * - updateNotes / updateNotetypes IF_NEWER: a note or note type already here is
+ *   replaced only by a newer one from the package.
+ * Deck options are only added: rslib never overwrites options already here (it adds
+ * a package's options only if no options with that id exist).
+ */
+export const PACKAGE_OPTIONS: Readonly<PlainMessage<ImportAnkiPackageOptions>> = {
+  withScheduling: true,
+  withDeckConfigs: true,
+  mergeNotetypes: false,
+  updateNotes: ImportAnkiPackageUpdateCondition.IF_NEWER,
+  updateNotetypes: ImportAnkiPackageUpdateCondition.IF_NEWER,
+};
+
+/** Tests: options that replace some of PACKAGE_OPTIONS (e.g. an import without scheduling). */
+export type PackageOptions = Partial<PlainMessage<ImportAnkiPackageOptions>>;
+
 export interface ImportResult {
   notesAdded: number;
   notesUpdated: number;
 }
 
 /**
- * Imports an .apkg with Anki's default options (opening the collection first if
- * needed). Rejects with NotAnkiPackageError, before copying anything, if the file is
- * not a zip; with EngineError if the engine cannot import it. Either way the collection
- * is unchanged (rslib imports in one transaction).
+ * Imports an .apkg with PACKAGE_OPTIONS, keeping its learning progress (opening the
+ * collection first if needed). Rejects with NotAnkiPackageError, before copying
+ * anything, if the file is not a zip; with EngineError if the engine cannot import it.
+ * Either way the collection is unchanged (rslib imports in one transaction).
+ * Cards of notes already in the collection are not changed (rslib adds the cards of
+ * new notes only), so importing a package again does not bring back its progress.
  */
 export function importPackage(
   file: File,
   onProgress: (p: ImportProgress) => void,
   /** Diagnostics: gets the `$fileStat` JSON (what OPFS and WASMFS see of the copy) before the engine imports it. */
   onDiag?: (json: string) => void,
+  /** Tests: changes to PACKAGE_OPTIONS. */
+  options?: PackageOptions,
 ): Promise<ImportResult> {
   // One import at a time: they share one temp copy per file name and one worker write
   // handle, so two at once would clobber each other. From now until its copy is
   // removed, opening the collection leaves the import folder alone.
   const release = holdImportDir();
-  const run = queue.then(() => importNow(file, onProgress, onDiag)).finally(release);
+  const run = queue.then(() => importNow(file, onProgress, onDiag, options)).finally(release);
   queue = run.then(
     () => {},
     () => {},
@@ -89,6 +122,7 @@ async function importNow(
   file: File,
   onProgress: (p: ImportProgress) => void,
   onDiag?: (json: string) => void,
+  options?: PackageOptions,
 ): Promise<ImportResult> {
   // Before anything is copied (or the collection even opened): a wrong file changes nothing.
   await checkIsZip(file);
@@ -106,7 +140,10 @@ async function importNow(
       );
     }
     onProgress({ phase: "import", done: 0, total: 1 });
-    const request = new ImportAnkiPackageRequest({ packagePath: path, options: new ImportAnkiPackageOptions() });
+    const request = new ImportAnkiPackageRequest({
+      packagePath: path,
+      options: new ImportAnkiPackageOptions({ ...PACKAGE_OPTIONS, ...options }),
+    });
     const response = ImportResponse.fromBinary(await call("importAnkiPackage", request.toBinary()));
     onProgress({ phase: "import", done: 1, total: 1 });
     return { notesAdded: response.log?.new.length ?? 0, notesUpdated: response.log?.updated.length ?? 0 };

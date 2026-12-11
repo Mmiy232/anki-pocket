@@ -1,8 +1,8 @@
 // Browser tests for the Decks screen and in-app import (Phase 2a Task 4).
 // Run: npx playwright test decks
 // Decks come from scripts/make-test-decks.py (testdata/, git-ignored):
-// small.apkg = "Pocket Small", 20 notes; nested.apkg = "Pocket Nested" with the
-// subdecks Child (3 notes), Child::Grandchild (2) and Later (2). Imported cards are new.
+// small.apkg = "Pocket Small", 20 new notes; nested.apkg = "Pocket Nested" with the
+// subdecks Child (3 new), Child::Grandchild (2 new) and Later (2 studied: nothing due).
 // Each test gets a fresh browser context, so the collection starts empty.
 import { existsSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -111,30 +111,30 @@ test("subdecks indent and collapse", async ({ page }) => {
     await expect(deckRow(page, name)).toBeVisible();
     await expectCounts(page, name);
   }
-  // Parents count their subdecks.
-  await expect(deckRow(page, "Pocket Nested").locator("[data-count=new]")).toHaveText("7 new");
+  // Parents count their subdecks; Later (studied, imported with its progress) has
+  // nothing due today and shows dim zeros.
+  await expect(deckRow(page, "Pocket Nested").locator("[data-count=new]")).toHaveText("5 new");
+  const later = deckRow(page, "Pocket Nested::Later");
+  await expect(later.locator("[data-count=new]")).toHaveText("0 new");
+  await expect(later.locator("[data-count=learn]")).toHaveText("0 learning");
+  await expect(later.locator("[data-count=due]")).toHaveText("0 due");
+  await expect(later.locator(".count.zero")).toHaveCount(3);
 
-  // Study Later to the end (Easy: due in days): it has nothing due today. The list
-  // reloads when the screen comes back into view, as after a study screen.
-  const laterId = await deckRow(page, "Pocket Nested::Later").getAttribute("data-deck-id");
+  // Study one card of Grandchild: the list reloads when the screen comes back into
+  // view, as after a study screen.
+  const grandchildId = await deckRow(page, "Pocket Nested::Child::Grandchild").getAttribute("data-deck-id");
   await page.evaluate(async (id) => {
-    const pocket = window.__pocket!;
-    for (let next = await pocket.nextCard(BigInt(id)); next; next = await pocket.nextCard(BigInt(id))) {
-      await pocket.answer(next.card, 3);
-    }
-  }, laterId!);
+    const next = await window.__pocket!.nextCard(BigInt(id));
+    await window.__pocket!.answer(next!.card, 3);
+  }, grandchildId!);
   await page.evaluate(() => window.__pocket!.nav.push({ name: "placeholder", props: { title: "Other" } }));
   await expect(page.getByRole("heading", { level: 1, name: "Other" })).toBeVisible();
   await page.evaluate(() => window.__pocket!.nav.pop());
-  const later = deckRow(page, "Pocket Nested::Later");
-  await expect(later.locator("[data-count=new]")).toHaveText("0 new");
-  await expect(later.locator("[data-count=due]")).toHaveText("0 due");
-  await expect(later.locator("[data-count=learn]")).toHaveText("0 learning");
-  await expect(deckRow(page, "Pocket Nested").locator("[data-count=new]")).toHaveText("5 new");
+  await expect(deckRow(page, "Pocket Nested::Child::Grandchild").locator("[data-count=new]")).toHaveText("1 new");
+  await expect(deckRow(page, "Pocket Nested").locator("[data-count=new]")).toHaveText("4 new");
   for (const name of names) {
     await expectCounts(page, name);
   }
-  await expect(page.getByTestId("studied-today")).toHaveText(/^Studied 2 cards in /);
 
   // Each level is indented further than its parent.
   const nameX = (name: string) =>
