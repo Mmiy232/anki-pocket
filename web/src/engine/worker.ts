@@ -5,7 +5,7 @@
 
 import { BackendError } from "./proto/anki/backend_pb";
 import methods from "./methods.json";
-import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE, MEMORY, MOUNT_OPFS, OPEN } from "./ops";
+import { DIR_CLEAR, FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE, MEMORY, MOUNT_OPFS, OPEN, READ_MEDIA } from "./ops";
 
 export { MOUNT_OPFS, OPEN } from "./ops";
 
@@ -85,6 +85,10 @@ export class EngineHandler {
           return await this.fileRemove(req.id, decodePath(req.input));
         case MEMORY:
           return this.memory(req.id);
+        case DIR_CLEAR:
+          return await this.dirClear(req.id, decodePath(req.input));
+        case READ_MEDIA:
+          return await this.readMedia(req.id, req.input);
       }
       const entry = Object.hasOwn(methodMap, req.method) ? methodMap[req.method] : undefined;
       if (!entry) {
@@ -222,6 +226,49 @@ export class EngineHandler {
       }
     }
     return { id, ok: true, output: new Uint8Array() };
+  }
+
+  /** Removes every entry of the OPFS folder `path` (under /anki); the folder stays. */
+  private async dirClear(id: number, path: string): Promise<EngineResponse> {
+    this.mountedModule();
+    if (this.writing?.path.startsWith(`${path}/`)) {
+      this.closeWrite();
+    }
+    let dir = await navigator.storage.getDirectory();
+    for (const part of path.split("/").slice(2)) {
+      try {
+        dir = await dir.getDirectoryHandle(part);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "NotFoundError") {
+          return { id, ok: true, output: new Uint8Array() };
+        }
+        throw e;
+      }
+    }
+    const names: string[] = [];
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+      names.push(name);
+    }
+    for (const name of names) {
+      await dir.removeEntry(name, { recursive: true });
+    }
+    return { id, ok: true, output: new Uint8Array() };
+  }
+
+  /**
+   * Reads one file of /anki/collection.media for the page. Done here, in the Worker
+   * that owns OPFS access for the engine, so the page never opens files the engine
+   * may hold (Safari's access handles are exclusive).
+   */
+  private async readMedia(id: number, input: Uint8Array | undefined): Promise<EngineResponse> {
+    const name = new TextDecoder().decode(input ?? new Uint8Array());
+    if (!name || name === "." || name === ".." || /[/\\\0]/.test(name)) {
+      throw new Error(`not a media file name: ${JSON.stringify(name)}`);
+    }
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("collection.media");
+    const file = await (await dir.getFileHandle(name)).getFile();
+    return { id, ok: true, output: new Uint8Array(await file.arrayBuffer()) };
   }
 
   private memory(id: number): EngineResponse {

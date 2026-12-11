@@ -8,13 +8,15 @@
 // and /anki/collection.media/x.jpg as "collection.media" -> "x.jpg".
 
 import { call, openEngine } from "./client";
-import { MOUNT_OPFS } from "./ops";
+import { DIR_CLEAR, MOUNT_OPFS } from "./ops";
 import { CloseCollectionRequest, OpenCollectionRequest } from "./proto/anki/collection_pb";
 
 export const COLLECTION_DIR = "/anki";
 export const COLLECTION_PATH = `${COLLECTION_DIR}/collection.anki2`;
 export const MEDIA_FOLDER_PATH = `${COLLECTION_DIR}/collection.media`;
 export const MEDIA_DB_PATH = `${COLLECTION_DIR}/collection.media.db2`;
+/** Where importer.ts copies packages before importing them. */
+export const IMPORT_DIR = `${COLLECTION_DIR}/import`;
 
 /** The open collection: which engine start it belongs to, and the open in progress or done. */
 let open: { engine: Promise<void>; done: Promise<void> } | undefined;
@@ -53,6 +55,12 @@ async function openOn(engine: Promise<void>): Promise<void> {
       mediaFolderPath: MEDIA_FOLDER_PATH,
       mediaDbPath: MEDIA_DB_PATH,
     }).toBinary(),
+  );
+  // A crash (or iOS killing the app) during an import leaves its partial copy behind,
+  // and it would count against the storage quota for good. Nothing imports yet: this
+  // runs once per engine start, before openCollection() returns.
+  await call(DIR_CLEAR, new TextEncoder().encode(IMPORT_DIR)).catch((e) =>
+    console.warn(`could not clear ${IMPORT_DIR}:`, e),
   );
 }
 

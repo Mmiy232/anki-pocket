@@ -141,3 +141,36 @@ test("import failure leaves collection intact", async ({ page }, testInfo) => {
   expect(await page.evaluate(() => window.spike.noteCount())).toBe(20);
   expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual([]);
 });
+
+test("two imports at once do not clobber each other", async ({ page }) => {
+  await load(page);
+  await page.setInputFiles("#apkg", SMALL);
+  const runs = await page.evaluate(() => window.spike.importPickedConcurrently(2));
+  // They run one after the other (one temp copy each, never both): the first adds
+  // the 20 notes, the second finds them already there.
+  expect(runs.map((r) => r.error)).toEqual([undefined, undefined]);
+  expect(runs.map((r) => r.result?.notesAdded)).toEqual([20, 0]);
+  expect(await page.evaluate(() => window.spike.noteCount())).toBe(20);
+  expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual([]);
+});
+
+test("opening the collection clears leftovers of a crashed import", async ({ page }) => {
+  await page.goto("/spike.html");
+  await page.waitForFunction(() => window.spike !== undefined);
+  // What a crash mid-copy leaves: a partial package in OPFS import/ (planted from the
+  // page, before any engine runs).
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("import", { create: true });
+    for (const name of ["crashed.apkg", "other.apkg"]) {
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(new Uint8Array(100_000));
+      await w.close();
+    }
+  });
+  expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual(["crashed.apkg", "other.apkg"]);
+  await page.evaluate(() => window.spike.openCollection());
+  expect(await page.evaluate(() => window.spike.opfsDir("import"))).toEqual([]);
+  // The collection works after the clean-up.
+  expect((await importFile(page, SMALL)).result?.notesAdded).toBe(20);
+});

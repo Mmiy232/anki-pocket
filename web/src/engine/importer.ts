@@ -14,10 +14,9 @@
 import { call } from "./client";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, FILE_WRITE } from "./ops";
 import { ImportAnkiPackageOptions, ImportAnkiPackageRequest, ImportResponse } from "./proto/anki/import_export_pb";
-import { COLLECTION_DIR, openCollection } from "./storage";
+import { IMPORT_DIR, openCollection } from "./storage";
 
-/** Where packages are copied before the engine imports them. */
-export const IMPORT_DIR = `${COLLECTION_DIR}/import`;
+export { IMPORT_DIR };
 
 /** Bytes per chunk sent to the engine Worker. */
 const CHUNK_BYTES = 8 * 1024 * 1024;
@@ -43,10 +42,21 @@ export interface ImportResult {
  * needed). Rejects with EngineError if the engine cannot import it; the collection is
  * then unchanged (rslib imports in one transaction).
  */
-export async function importPackage(
-  file: File,
-  onProgress: (p: ImportProgress) => void,
-): Promise<ImportResult> {
+export function importPackage(file: File, onProgress: (p: ImportProgress) => void): Promise<ImportResult> {
+  // One import at a time: they share one temp copy per file name and one worker write
+  // handle, so two at once would clobber each other.
+  const run = queue.then(() => importNow(file, onProgress));
+  queue = run.then(
+    () => {},
+    () => {},
+  );
+  return run;
+}
+
+/** The last queued import (always resolved, whatever its outcome). */
+let queue: Promise<void> = Promise.resolve();
+
+async function importNow(file: File, onProgress: (p: ImportProgress) => void): Promise<ImportResult> {
   await openCollection();
   const path = `${IMPORT_DIR}/${safeFileName(file.name)}`;
   try {

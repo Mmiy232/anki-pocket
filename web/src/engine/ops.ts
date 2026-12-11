@@ -28,3 +28,15 @@ export const FILE_REMOVE = "$fileRemove";
 
 /** Debug: output = UTF-8 JSON `{"wasmBytes": n}`, the engine's current WebAssembly memory size. */
 export const MEMORY = "$memory";
+
+/**
+ * Removes everything inside a folder under /anki (input = UTF-8 path, e.g. "/anki/import");
+ * the folder stays. A missing folder is not an error. Use it only while nothing writes there.
+ */
+export const DIR_CLEAR = "$dirClear";
+
+/**
+ * Reads a media file (input = UTF-8 file name inside /anki/collection.media, no path);
+ * output = the file's bytes. Fails if the file is missing.
+ */
+export const READ_MEDIA = "$readMedia";

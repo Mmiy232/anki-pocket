@@ -183,6 +183,11 @@ async function importPicked(): Promise<ImportRun> {
   return run;
 }
 
+/** Starts `n` imports of the picked file at the same time. */
+function importPickedConcurrently(n: number): Promise<ImportRun[]> {
+  return Promise.all(Array.from({ length: n }, () => importPicked()));
+}
+
 /** Terminates the engine Worker without closing the collection (like iOS killing the app). */
 function kill(): void {
   closeEngine();
@@ -202,6 +207,7 @@ const spike = {
   noteCount,
   engineMemory,
   importPicked,
+  importPickedConcurrently,
   kill,
 };
 export type Spike = typeof spike;
