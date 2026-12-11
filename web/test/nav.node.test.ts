@@ -24,6 +24,22 @@ describe("nav (node)", () => {
     expect(nav.current).toEqual({ name: "decks" });
   });
 
+  it("replace puts a new screen in the top one's place", () => {
+    const nav = new Nav();
+    nav.push({ name: "study", props: { title: "Deck" } });
+    const before = nav.stack().at(-1)!.key;
+    nav.replace({ name: "congrats", props: { title: "Deck" } });
+    expect(nav.current).toEqual({ name: "congrats", props: { title: "Deck" } });
+    expect(nav.depth).toBe(1);
+    expect(nav.last).toBe("replace");
+    expect(nav.stack().at(-1)!.key).not.toBe(before);
+    nav.pop();
+    expect(nav.current).toEqual({ name: "decks" });
+    // A tab's first screen is not replaced.
+    nav.replace({ name: "other" });
+    expect(nav.current).toEqual({ name: "decks" });
+  });
+
   it("each tab keeps its own stack", () => {
     const nav = new Nav();
     nav.push({ name: "deck" });

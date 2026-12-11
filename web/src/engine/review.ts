@@ -3,6 +3,8 @@
 //
 // One card at a time, the way Anki's own reviewer works: `nextCard` asks the
 // scheduler for the first queued card, `answer` reports the rating back.
+// The module keeps no card of its own: each ReviewCard owns the blob URLs of its
+// pictures and frees them with `release()`.
 
 import { call } from "./client";
 import { READ_MEDIA } from "./ops";
@@ -21,15 +23,39 @@ import {
 export type QueuedCard = QueuedCards_QueuedCard;
 export type Rating = 0 | 1 | 2 | 3;
 
+/** Cards left to study today in a deck (and its subdecks), by kind. */
+export interface DeckCounts {
+  newCount: number;
+  learnCount: number;
+  reviewCount: number;
+}
+
 export interface ReviewCard {
   card: QueuedCard;
-  /** Question and answer as HTML; the pictures in them are blob URLs (see `releaseMedia`). */
+  /**
+   * Question and answer as HTML. Their pictures are blob URLs, valid until `release()`;
+   * a picture whose file is missing has the `src` MISSING_MEDIA_SRC.
+   */
   questionHtml: string;
   answerHtml: string;
   css: string;
+  /** The card's template number (0 for Card 1). */
+  ord: number;
   /** What each answer button promises, in Again, Hard, Good, Easy order ("<1m", "10m", "4d", ...). */
   intervals: [string, string, string, string];
+  /** The deck's counts with this card still to study (it is one of them). */
+  counts: DeckCounts;
+  /**
+   * The card's media by the blob URL in its HTML. A page of another origin cannot load
+   * those URLs (the sandboxed card frame): it gets the Blobs (card-frame.ts).
+   */
+  media: ReadonlyMap<string, Blob>;
+  /** Frees the blob URLs of the card's pictures. Call it once the card is off screen. */
+  release(): void;
 }
+
+/** The `src` given to a picture whose media file cannot be read: no network, shows nothing in the card frame. */
+export const MISSING_MEDIA_SRC = "data:,missing";
 
 /** Anki stops counting a card's answer time at one minute. */
 const MAX_ANSWER_MILLIS = 60_000;
@@ -37,15 +63,11 @@ const MAX_ANSWER_MILLIS = 60_000;
 /** When each shown card appeared, to tell how long its answer took. */
 const shownAt = new WeakMap<QueuedCard, number>();
 
-/** Blob URLs made for the card on screen. */
-let mediaUrls: string[] = [];
-
 /**
  * The next card of the deck (and everything to show it), or null if nothing is due.
- * Also frees the blob URLs of the card shown before.
+ * The caller frees its pictures with `release()` when it no longer shows it.
  */
 export async function nextCard(deckId: bigint): Promise<ReviewCard | null> {
-  releaseMedia();
   const queued = await queue(deckId);
   const card = queued.cards[0];
   if (!card?.card || !card.states) {
@@ -62,18 +84,35 @@ export async function nextCard(deckId: bigint): Promise<ReviewCard | null> {
   if (intervals.length !== 4) {
     throw new Error(`describeNextStates returned ${intervals.length} labels, expected 4`);
   }
-  const [questionHtml, answerHtml] = await Promise.all([
-    withMedia(nodesToHtml(rendered.questionNodes)),
-    withMedia(nodesToHtml(rendered.answerNodes)),
-  ]);
-  shownAt.set(card, Date.now());
-  return {
-    card,
-    questionHtml,
-    answerHtml,
-    css: rendered.css,
-    intervals: intervals as [string, string, string, string],
+  const urls = new Map<string, Blob>();
+  const release = () => {
+    for (const url of urls.keys()) {
+      URL.revokeObjectURL(url);
+    }
+    urls.clear();
   };
+  try {
+    const media = new Map<string, Promise<string | undefined>>();
+    const [questionHtml, answerHtml] = await Promise.all([
+      withMedia(nodesToHtml(rendered.questionNodes), media, urls),
+      withMedia(nodesToHtml(rendered.answerNodes), media, urls),
+    ]);
+    shownAt.set(card, Date.now());
+    return {
+      card,
+      questionHtml,
+      answerHtml,
+      css: rendered.css,
+      ord: card.card.templateIdx,
+      intervals: intervals as [string, string, string, string],
+      counts: { newCount: queued.newCount, learnCount: queued.learningCount, reviewCount: queued.reviewCount },
+      media: urls,
+      release,
+    };
+  } catch (e) {
+    release();
+    throw e;
+  }
 }
 
 /** Answers in flight or done, by card: a second call for the same card must not reach the engine. */
@@ -122,28 +161,9 @@ async function answerNow(card: QueuedCard, rating: Rating): Promise<void> {
 }
 
 /** Cards left to study today in the deck (and its subdecks), by kind. */
-export async function deckCounts(deckId: bigint): Promise<{ newCount: number; learnCount: number; reviewCount: number }> {
+export async function deckCounts(deckId: bigint): Promise<DeckCounts> {
   const queued = await queue(deckId);
   return { newCount: queued.newCount, learnCount: queued.learningCount, reviewCount: queued.reviewCount };
-}
-
-/** Frees the blob URLs of the card on screen. `nextCard` does it too. */
-export function releaseMedia(): void {
-  for (const url of mediaUrls) {
-    URL.revokeObjectURL(url);
-  }
-  mediaUrls = [];
-}
-
-/** A whole page for the card's iframe: the card's CSS, the text laid out left to right or right to left by its own script. */
-export function cardDocument(html: string, css: string): string {
-  return (
-    `<!doctype html><html><head><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<style>body{margin:0;padding:12px}img{max-width:100%;height:auto}</style>` +
-    `<style>${css.replace(/<\/style/gi, "<\\/style")}</style></head>` +
-    `<body class="card"><div id="qa" dir="auto">${html}</div></body></html>`
-  );
 }
 
 /** Makes `deckId` the current deck and returns its first queued card with the counts. */
@@ -172,48 +192,84 @@ const MIME: Record<string, string> = {
 
 /**
  * Replaces `src="name"` of the card's pictures with blob URLs of the media file, read
- * through the engine Worker. Files that cannot be read keep their name (a broken
- * picture, not a broken card). `[sound:...]` tags are left as they are.
+ * through the engine Worker; each file is read once per card (`media`, shared by the
+ * question and the answer) and its URL added to `urls`. A file that cannot be read
+ * gets MISSING_MEDIA_SRC (a missing picture, not a broken card). `[sound:...]` tags
+ * are left as they are.
  */
-async function withMedia(html: string): Promise<string> {
+async function withMedia(
+  html: string,
+  media: Map<string, Promise<string | undefined>>,
+  urls: Map<string, Blob>,
+): Promise<string> {
   const names = new Set<string>();
   for (const m of html.matchAll(SRC)) {
-    const name = mediaName(m[2] ?? m[3] ?? m[4]);
+    const name = mediaFileName(m[2] ?? m[3] ?? m[4]);
     if (name) {
       names.add(name);
     }
   }
-  const urls = new Map<string, string>();
-  await Promise.all(
-    [...names].map(async (name) => {
-      try {
-        const bytes = await call(READ_MEDIA, new TextEncoder().encode(name));
-        const type = MIME[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "";
-        const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
-        mediaUrls.push(url);
-        urls.set(name, url);
-      } catch (e) {
-        console.warn(`media ${name} not available:`, e);
-      }
-    }),
-  );
+  for (const name of names) {
+    if (!media.has(name)) {
+      media.set(name, blobUrl(name, urls));
+    }
+  }
+  const found = new Map<string, string | undefined>();
+  await Promise.all([...names].map(async (name) => found.set(name, await media.get(name))));
   return html.replace(SRC, (whole, pre: string, dq?: string, sq?: string, bare?: string) => {
-    const url = urls.get(mediaName(dq ?? sq ?? bare) ?? "");
-    return url ? `${pre}"${url}"` : whole;
+    const name = mediaFileName(dq ?? sq ?? bare);
+    if (!name) {
+      return whole;
+    }
+    return `${pre}"${found.get(name) ?? MISSING_MEDIA_SRC}"`;
   });
+}
+
+/** A blob URL of the media file `name` (added to `urls`), or undefined if it cannot be read. */
+async function blobUrl(name: string, urls: Map<string, Blob>): Promise<string | undefined> {
+  try {
+    const bytes = await call(READ_MEDIA, new TextEncoder().encode(name));
+    const type = MIME[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "";
+    const blob = new Blob([bytes as BlobPart], { type });
+    const url = URL.createObjectURL(blob);
+    urls.set(url, blob);
+    return url;
+  } catch (e) {
+    console.warn(`media ${name} not available:`, e);
+    return undefined;
+  }
 }
 
 /** `src=` of an element: double quoted, single quoted or bare. Groups: 1 "src=", 2/3/4 the value. */
 const SRC = /(\bsrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
 
-/** The media file a `src` value names, or undefined if it is not a plain media file name. */
-function mediaName(src: string | undefined): string | undefined {
-  if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("/") || src.startsWith("#")) {
+/**
+ * The media file a `src` value of a card's HTML names, or undefined if it is not a
+ * plain media file name (a URL, an absolute path, a fragment). The value is HTML, so
+ * its entities are decoded first (`a &amp; b.jpg` is "a & b.jpg"), then its percent
+ * escapes, as a browser would before asking Anki's media server for the file.
+ */
+export function mediaFileName(src: string | undefined): string | undefined {
+  const value = decodeEntities(src ?? "");
+  if (!value || /^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("/") || value.startsWith("#")) {
     return undefined;
   }
   try {
-    return decodeURIComponent(src);
+    return decodeURIComponent(value);
   } catch {
-    return src;
+    return value;
   }
+}
+
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+
+/** Decodes numeric entities and the named ones a file name can hold in Anki's HTML. */
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name !== undefined) {
+      return NAMED_ENTITIES[name.toLowerCase()] ?? whole;
+    }
+    const code = dec !== undefined ? Number(dec) : parseInt(hex!, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
 }

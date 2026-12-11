@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const SMALL = fileURLToPath(new URL("../../testdata/small.apkg", import.meta.url));
+const FEATURES = fileURLToPath(new URL("../../testdata/features.apkg", import.meta.url));
 
 test("sub-path site becomes cross-origin isolated, imports a deck and answers a card", async ({ page }) => {
   const errors: string[] = [];
@@ -73,5 +74,36 @@ test("the app at the sub-path index becomes isolated and opens the engine", asyn
   await page.getByRole("tab", { name: "Settings" }).click();
   const source = page.getByRole("link", { name: "Source code (AGPL-3.0)" });
   await expect(source).toHaveAttribute("href", "https://github.com/Mmiy232/anki-pocket");
+  expect(errors).toEqual([]);
+});
+
+test("the card frame loads Anki's files on the sub-path (CORS, no CORP)", async ({ page }) => {
+  // The card frame has an opaque origin, so the service worker does not control it:
+  // Anki's files reach it straight from the server, which (like Pages) sends no CORP
+  // but allows CORS. Its MathJax must still render.
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const blocked: string[] = [];
+  page.on("requestfailed", (r) => blocked.push(`${r.url()} ${r.failure()?.errorText}`));
+  await page.goto("/anki-pocket/");
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 60_000 });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Import", exact: true }).first().click();
+  await (await chooser).setFiles(FEATURES);
+  const sheet = page.getByRole("dialog", { name: "Import" });
+  await expect(sheet.getByText("4 notes added, 0 updated")).toBeVisible({ timeout: 60_000 });
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await page.locator('[data-deck="Pocket Features"] .deck-button').click();
+
+  const card = page.frameLocator("[data-testid=card-frame]");
+  await expect(card.locator("#qa")).toContainText("ما هي الرئة؟");
+  await expect(page.locator("[data-testid=card-frame][data-ready]")).toBeAttached();
+  // Anki's reviewer.css (body margin 20px) and webview.css (its colour variables).
+  expect(await card.locator("body").evaluate((el) => getComputedStyle(el).marginTop)).toBe("20px");
+  expect(await card.locator("body").evaluate((el) => getComputedStyle(el).getPropertyValue("--canvas").trim())).not.toBe("");
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.locator('[data-answer="Easy"]').click();
+  await expect(card.locator("mjx-container")).toHaveCount(1);
+  expect(blocked.filter((line) => line.includes("/anki-pocket/anki/"))).toEqual([]);
   expect(errors).toEqual([]);
 });

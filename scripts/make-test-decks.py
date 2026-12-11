@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the test decks for the import tests (Task 5) and later tasks.
+r"""Make the test decks for the import tests (Task 5) and later tasks.
 
 Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
 - small.apkg: deck "Pocket Small", 20 Basic notes, 5 images (one is قلب.jpg)
@@ -15,6 +15,13 @@ Writes into OUT_DIR (default: <repo>/testdata, which is git-ignored):
     3 of those due again today, 2 due in days; 3 still new. The deck's options
     "Pocket Progress" allow 2 new cards a day. Imported with its progress and options
     it shows 2 new, 0 learning, 3 due; without them, 8 new.
+- features.apkg: deck "Pocket Features", 4 Basic notes for the study screen, new in
+  this order (front / back):
+    1. Arabic: "ما هي الرئة؟" / "الرئة تنقل الأكسجين إلى الدم."
+    2. MathJax: "What is \(x^2\) when x = 3?" / "\(x^2 = 9\)" and a display "\[\sqrt{81} = 9\]"
+    3. A missing picture: `Missing picture<br><img src="missing.png">` (no such file)
+    4. A non-ASCII picture name written with an entity:
+       `Café picture<br><img src="café &amp; crème.png">` (the file is "café & crème.png")
 
 In small and big the first note's front is `ما هو القلب؟<br><img src="قلب.jpg">`.
 Images are real, decodable JPEG and PNG files of random noise (noise barely
@@ -24,7 +31,7 @@ import copies all of them. Notes have fixed guids, so a re-import matches them.
 Runs in WSL with Anki's Python package in a venv:
     python3 -m venv /root/venv-anki
     /root/venv-anki/bin/pip install anki==26.11 pillow numpy
-    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress]
+    /root/venv-anki/bin/python scripts/make-test-decks.py [OUT_DIR] [--only small|big|nested|progress|features]
 Same seed, same images: re-running gives the same media bytes.
 """
 
@@ -67,6 +74,16 @@ PROGRESS_NOTES = 8
 PROGRESS_STUDIED = 5  # answered Easy
 PROGRESS_DUE_TODAY = 3  # of the studied ones
 PROGRESS_NEW_PER_DAY = 2
+
+FEATURES = "Pocket Features"
+FEATURES_IMAGE = "café & crème.png"
+FEATURES_NOTES = [
+    # (front, back), studied in this order
+    ("ما هي الرئة؟", "الرئة تنقل الأكسجين إلى الدم."),
+    (r"What is \(x^2\) when x = 3?", r"\(x^2 = 9\)<br>\[\sqrt{81} = 9\]"),
+    ('Missing picture<br><img src="missing.png">', "Nothing is shown above"),
+    ('Café picture<br><img src="café &amp; crème.png">', "A picture with a non-ASCII name"),
+]
 
 # Bytes per pixel of a noise JPEG at quality 92 (measured once at start-up).
 JPEG_QUALITY = 92
@@ -262,11 +279,42 @@ def build_progress(out_dir: Path) -> Path:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def build_features(out_dir: Path, rng: np.random.Generator, jpeg_bpp: float) -> Path:
+    """features.apkg: Arabic, MathJax, a missing picture and a non-ASCII picture name."""
+    work = Path(tempfile.mkdtemp(prefix="ap-deck-features-"))
+    try:
+        col = Collection(str(work / "collection.anki2"))
+        deck_id = col.decks.id(FEATURES)
+        basic = col.models.by_name("Basic")
+        (Path(col.media.dir()) / FEATURES_IMAGE).write_bytes(image_bytes(rng, 20_000, "png", jpeg_bpp))
+        for i, (front, back) in enumerate(FEATURES_NOTES):
+            note = col.new_note(basic)
+            note.guid = f"ap-features-{i:02d}"
+            note["Front"] = front
+            note["Back"] = back
+            col.add_note(note, deck_id)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = out_dir / "features.apkg"
+        col.export_anki_package(
+            out_path=str(out),
+            options=ExportAnkiPackageOptions(
+                with_scheduling=False, with_deck_configs=False, with_media=True, legacy=False
+            ),
+            limit=DeckIdLimit(deck_id),
+        )
+        col.close()
+        print(f"features: wrote {out} ({out.stat().st_size} bytes)", flush=True)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     default_out = Path(__file__).resolve().parent.parent / "testdata"
     parser.add_argument("out_dir", nargs="?", type=Path, default=default_out)
-    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress"]))
+    parser.add_argument("--only", choices=sorted([*DECKS, "nested", "progress", "features"]))
     args = parser.parse_args()
 
     jpeg_bpp = measure_jpeg_bpp(np.random.default_rng(0))
@@ -278,6 +326,8 @@ def main() -> int:
         build_nested(args.out_dir)
     if args.only in (None, "progress"):
         build_progress(args.out_dir)
+    if args.only in (None, "features"):
+        build_features(args.out_dir, np.random.default_rng(len(DECKS) + 1), jpeg_bpp)
     return 0
 
 

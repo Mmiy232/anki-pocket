@@ -137,6 +137,9 @@ export async function call(
   options: CallOptions = {},
 ): Promise<Uint8Array> {
   try {
+    if (import.meta.env.DEV) {
+      failInjected(method);
+    }
     return await send({ id: nextId++, method, input }, options.timeoutMs);
   } catch (e) {
     if (e instanceof EngineError) {
@@ -149,6 +152,28 @@ export async function call(
       }
     }
     throw e;
+  }
+}
+
+/** Failures injected by tests (failNextCall), by method. */
+const injectedFailures = new Map<string, string>();
+
+/**
+ * Test hook, on the dev server only (window.__pocket): the next `call` of `method`
+ * fails with an EngineError saying `message`, as the engine would, without reaching it.
+ */
+export function failNextCall(method: string, message: string): void {
+  if (!import.meta.env.DEV) {
+    throw new Error("failNextCall is a test hook of the dev server");
+  }
+  injectedFailures.set(method, message);
+}
+
+function failInjected(method: string): void {
+  const message = injectedFailures.get(method);
+  if (message !== undefined) {
+    injectedFailures.delete(method);
+    throw new EngineError(0, message);
   }
 }
 

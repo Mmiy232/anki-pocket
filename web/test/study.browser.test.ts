@@ -1,0 +1,403 @@
+// Browser tests for the Study screen (Phase 2a Task 5). Run: npx playwright test study
+// Decks come from scripts/make-test-decks.py (testdata/, git-ignored):
+// small.apkg = "Pocket Small", 20 new Basic notes, the first `ما هو القلب؟<br><img src="قلب.jpg">`;
+// features.apkg = "Pocket Features", 4 new notes in this order: Arabic, MathJax
+// (`\(x^2\)`), a missing picture, a picture named "café & crème.png" (written
+// `café &amp; crème.png`); nested.apkg has "Pocket Nested::Later" with nothing due.
+// Each test gets a fresh browser context, so the collection starts empty.
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+
+const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
+const SMALL = `${TESTDATA}small.apkg`;
+const FEATURES = `${TESTDATA}features.apkg`;
+const NESTED = `${TESTDATA}nested.apkg`;
+
+const CONGRATS = "Congratulations! You have finished this deck for now.";
+
+test.fixme(
+  ({ browserName }) => browserName === "webkit" && process.platform === "win32",
+  "Windows WebKit has no usable OPFS sync access handles (see storage.browser.test.ts)",
+);
+
+test.beforeAll(() => {
+  for (const deck of [SMALL, FEATURES, NESTED]) {
+    if (!existsSync(deck)) {
+      throw new Error(`${deck} missing: run scripts/make-test-decks.py in WSL (see its header)`);
+    }
+  }
+});
+
+/** Opens the app (errors of the page and of the card frame are collected in `errors`). */
+async function openApp(page: Page, errors: string[] = []): Promise<void> {
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-decks-state=loaded]")).toBeVisible();
+}
+
+/** Imports `path` through the Decks screen's Import button. */
+async function importDeck(page: Page, path: string): Promise<void> {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Import", exact: true }).first().click();
+  await (await chooser).setFiles(path);
+  const sheet = page.getByRole("dialog", { name: "Import" });
+  await expect(sheet.getByText(/notes? added/)).toBeVisible({ timeout: 60_000 });
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toBeHidden();
+}
+
+function deckRow(page: Page, fullName: string): Locator {
+  return page.locator(`[data-deck="${fullName}"]`);
+}
+
+/** Opens a deck's study screen from the Decks screen; returns the deck id. */
+async function study(page: Page, fullName: string): Promise<string> {
+  const id = (await deckRow(page, fullName).getAttribute("data-deck-id"))!;
+  await deckRow(page, fullName).locator(".deck-button").click();
+  return id;
+}
+
+/** The card frame and its `#qa`. */
+function card(page: Page): FrameLocator {
+  return page.frameLocator("[data-testid=card-frame]");
+}
+
+/** The card shows `text` (and its scripts have run: the frame said it is ready). */
+async function expectCard(page: Page, text: string | RegExp): Promise<void> {
+  await expect(card(page).locator("#qa")).toContainText(text);
+  await expect(page.locator("[data-testid=card-frame][data-ready]")).toBeAttached();
+}
+
+function showAnswer(page: Page): Locator {
+  return page.getByRole("button", { name: "Show Answer" });
+}
+
+function answerButton(page: Page, name: "Again" | "Hard" | "Good" | "Easy"): Locator {
+  return page.locator(`[data-answer="${name}"]`);
+}
+
+/** Shows the answer and answers `rating`. */
+async function answerWith(page: Page, name: "Again" | "Hard" | "Good" | "Easy"): Promise<void> {
+  await showAnswer(page).click();
+  await answerButton(page, name).click();
+}
+
+/** The engine's counts for the deck. */
+function engineCounts(page: Page, id: string) {
+  return page.evaluate((did) => window.__pocket!.deckCounts(BigInt(did)), id);
+}
+
+test("study flow reveals and answers", async ({ page }) => {
+  const errors: string[] = [];
+  await openApp(page, errors);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+
+  // The deck's name in the bar, the counts with the current card's kind underlined.
+  await expect(page.getByRole("heading", { level: 1, name: "Pocket Small" })).toBeVisible();
+  await expectCard(page, "ما هو القلب؟");
+  const counts = page.getByTestId("study-counts");
+  await expect(counts.locator("[data-count=new]")).toHaveText("20");
+  await expect(counts.locator("[data-count=learn]")).toHaveText("0");
+  await expect(counts.locator("[data-count=due]")).toHaveText("0");
+  await expect(counts.locator("[aria-current=true]")).toHaveAttribute("data-count", "new");
+  expect(await counts.locator("[data-count=new]").evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("underline");
+  // The tab bar is out of the way while studying.
+  await expect(page.getByRole("tablist", { name: "Tabs" })).toBeHidden();
+
+  // Question side: no answer yet, no answer buttons.
+  await expect(card(page).locator("#qa")).not.toContainText("القلب عضلة");
+  await expect(answerButton(page, "Good")).toHaveCount(0);
+  await showAnswer(page).click();
+  await expectCard(page, "القلب عضلة تضخ الدم إلى الجسم كله.");
+  await expect(showAnswer(page)).toHaveCount(0);
+  // Scrolling the card to its answer moves the card only, not the screen around it.
+  expect(await page.locator("[data-screen=study]").evaluate((el) => el.scrollTop)).toBe(0);
+  expect((await page.getByRole("heading", { level: 1, name: "Pocket Small" }).boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await answerButton(page, "Good").click();
+
+  // The next card; the first one is now learning.
+  await expectCard(page, "Pocket Small question 1");
+  await expect(counts.locator("[data-count=new]")).toHaveText("19");
+  await expect(counts.locator("[data-count=learn]")).toHaveText("1");
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+
+  // Tapping the card shows the answer too.
+  await card(page).locator("body").click();
+  await expectCard(page, "answer 1");
+  await expect(answerButton(page, "Easy")).toBeVisible();
+  await answerButton(page, "Easy").click();
+  await expectCard(page, "Pocket Small question 2");
+  expect(await engineCounts(page, id)).toEqual({ newCount: 18, learnCount: 1, reviewCount: 0 });
+
+  // Back to the deck list, which shows the new counts and the tab bar.
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible();
+  await expect(deckRow(page, "Pocket Small").locator("[data-count=new]")).toHaveText("18 new");
+  await expect(page.getByRole("tablist", { name: "Tabs" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("intervals shown above the buttons", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  // What the engine promises for this card (nextCard renders it again: release that copy).
+  const intervals = await page.evaluate(async (did) => {
+    const next = (await window.__pocket!.nextCard(BigInt(did)))!;
+    next.release();
+    return next.intervals;
+  }, id);
+  expect(intervals[0]).toBe("<1m");
+  await showAnswer(page).click();
+  const names = ["Again", "Hard", "Good", "Easy"] as const;
+  for (const [i, name] of names.entries()) {
+    const button = answerButton(page, name);
+    await expect(button).toBeVisible();
+    await expect(button.locator("[data-interval]")).toHaveText(intervals[i]);
+    await expect(button.locator("[data-label]")).toHaveText(name);
+    // The interval sits above the button's name, in the same column.
+    const interval = (await button.locator("[data-interval]").boundingBox())!;
+    const label = (await button.locator("[data-label]").boundingBox())!;
+    expect(interval.y + interval.height).toBeLessThanOrEqual(label.y + 1);
+    expect(Math.abs(interval.x + interval.width / 2 - (label.x + label.width / 2))).toBeLessThan(2);
+  }
+  // Four columns, left to right, each a comfortable touch target.
+  const boxes = await Promise.all(names.map(async (name) => (await answerButton(page, name).boundingBox())!));
+  for (let i = 1; i < boxes.length; i++) {
+    expect(boxes[i].x).toBeGreaterThan(boxes[i - 1].x);
+    expect(boxes[i].y).toBe(boxes[0].y);
+  }
+  for (const box of boxes) {
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  // Each in its colour: Again red, Hard orange, Good green, Easy blue.
+  const colours = await Promise.all(
+    names.map((name) => answerButton(page, name).locator("[data-label]").evaluate((el) => getComputedStyle(el).color)),
+  );
+  expect(new Set(colours).size).toBe(4);
+});
+
+test("Arabic card renders right-to-left", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, FEATURES);
+  await study(page, "Pocket Features");
+  await expectCard(page, "ما هي الرئة؟");
+  const qa = card(page).locator("#qa");
+  await expect(qa).toHaveAttribute("dir", "auto");
+  expect(await qa.evaluate((el) => getComputedStyle(el).direction)).toBe("rtl");
+  // The card frame has Anki's reviewer CSS and the card's template class.
+  expect(await card(page).locator("body").getAttribute("class")).toBe("card card1");
+  expect(await card(page).locator("body").evaluate((el) => getComputedStyle(el).marginTop)).toBe("20px");
+});
+
+test("MathJax renders", async ({ page }) => {
+  const errors: string[] = [];
+  await openApp(page, errors);
+  await importDeck(page, FEATURES);
+  await study(page, "Pocket Features");
+  await expectCard(page, "ما هي الرئة؟");
+  await answerWith(page, "Easy");
+  await expectCard(page, /x/);
+  const math = card(page).locator("mjx-container");
+  await expect(math).toHaveCount(1);
+  // Typeset in CommonHTML with MathJax's own font (no "\(" left).
+  await expect(card(page).locator("#qa")).not.toContainText("\\(");
+  await expect.poll(() => card(page).locator("mjx-c").count()).toBeGreaterThan(0);
+  const fontLoaded = await card(page)
+    .locator("body")
+    .evaluate(async () => {
+      await document.fonts.ready;
+      return [...document.fonts].some((f) => f.family.includes("MJXTEX") && f.status === "loaded");
+    });
+  expect(fontLoaded).toBe(true);
+  // The answer side: inline and display math.
+  await showAnswer(page).click();
+  await expectCard(page, /9/);
+  await expect(math).toHaveCount(3);
+  await expect(card(page).locator("mjx-container[display=true]")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("missing and non-ASCII media do not break the card", async ({ page }) => {
+  const errors: string[] = [];
+  await openApp(page, errors);
+  await importDeck(page, FEATURES);
+  await study(page, "Pocket Features");
+  await expectCard(page, "ما هي الرئة؟");
+  await answerWith(page, "Easy");
+  await expectCard(page, /x/);
+  await answerWith(page, "Easy");
+
+  // The missing picture: the card shows, the picture shows nothing.
+  await expectCard(page, "Missing picture");
+  const missing = card(page).locator("img");
+  await expect(missing).toHaveCount(1);
+  await expect(missing).toBeHidden();
+  await showAnswer(page).click();
+  await expectCard(page, "Nothing is shown above");
+  await answerButton(page, "Easy").click();
+
+  // "café & crème.png", written `café &amp; crème.png` in the note.
+  await expectCard(page, "Café picture");
+  const picture = card(page).locator("img");
+  await expect(picture).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(picture).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("failed answer keeps the card and retry works", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  const id = await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  await showAnswer(page).click();
+  await expectCard(page, "القلب عضلة");
+
+  // The next answerCard call fails, as a full disk would.
+  await page.evaluate(() => window.__pocket!.failNextCall("answerCard", "database or disk is full"));
+  await answerButton(page, "Good").click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Couldn't save your answer");
+  await expect(alert).toContainText("database or disk is full");
+  // The card stays, with its answer; nothing was saved.
+  await expectCard(page, "القلب عضلة");
+  expect(await engineCounts(page, id)).toEqual({ newCount: 20, learnCount: 0, reviewCount: 0 });
+
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expectCard(page, "Pocket Small question 1");
+  await expect(alert).toHaveCount(0);
+  // Answered once, with the rating first chosen (Good: learning).
+  expect(await engineCounts(page, id)).toEqual({ newCount: 19, learnCount: 1, reviewCount: 0 });
+});
+
+test("finished deck shows congrats", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, FEATURES);
+
+  // Study every card of a deck (Easy: none comes back today).
+  const id = await study(page, "Pocket Features");
+  for (const text of ["ما هي الرئة؟", /x/, "Missing picture", "Café picture"]) {
+    await expectCard(page, text);
+    await answerWith(page, "Easy");
+  }
+  await expect(page.getByText(CONGRATS)).toBeVisible();
+  await expect(page.getByTestId("congrats-studied")).toHaveText(/^Studied 4 cards in .* today/);
+  expect(await engineCounts(page, id)).toEqual({ newCount: 0, learnCount: 0, reviewCount: 0 });
+  // The congratulations screen took the study screen's place: Back goes to Decks.
+  await expect(page.locator("[data-screen=study]")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__pocket!.nav.stack().map((e) => e.screen.name))).toEqual(["decks", "congrats"]);
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible();
+  await expect(deckRow(page, "Pocket Features").locator("[data-count=new]")).toHaveText("0 new");
+
+  // A subdeck with nothing due (nested.apkg's Later): straight to the congratulations.
+  await importDeck(page, NESTED);
+  await study(page, "Pocket Nested::Later");
+  await expect(page.getByText(CONGRATS)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-screen=study]")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Later" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Decks" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Tabs" })).toBeVisible();
+});
+
+/**
+ * Records the blob URLs the app's page makes (not the card frame's own); read them with
+ * `appBlobUrls(page)`. The card's media are blob URLs of the app, handed to the frame as
+ * Blobs (the frame cannot load the app's URLs): these are what release() frees.
+ */
+async function recordBlobUrls(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (window !== window.top) {
+      return;
+    }
+    const made: string[] = [];
+    (window as unknown as { madeBlobUrls: string[] }).madeBlobUrls = made;
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (object: Blob | MediaSource) => {
+      const url = create(object);
+      made.push(url);
+      return url;
+    };
+  });
+}
+
+function appBlobUrls(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...(window as unknown as { madeBlobUrls: string[] }).madeBlobUrls]);
+}
+
+/** "loaded" if the app's page can still read the blob URL, "revoked" if not. */
+function blobState(page: Page, url: string): Promise<string> {
+  return page.evaluate((u) => fetch(u).then(() => "loaded", () => "revoked"), url);
+}
+
+test("blob URLs of the previous card are revoked", async ({ page }) => {
+  await recordBlobUrls(page);
+  await openApp(page);
+  await importDeck(page, SMALL);
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  // The picture (قلب.jpg) loads in the sandboxed frame, from the frame's own blob URL.
+  const image = card(page).locator("img");
+  await expect(image).toHaveAttribute("src", /^blob:null\//);
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  // The app made one blob URL for the card: its only picture.
+  const [url, ...others] = await appBlobUrls(page);
+  expect(others).toEqual([]);
+  expect(await blobState(page, url)).toBe("loaded");
+
+  // Still there on the answer side (the same card), freed once the next card shows.
+  await showAnswer(page).click();
+  await expectCard(page, "القلب عضلة");
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  expect(await blobState(page, url)).toBe("loaded");
+  await answerButton(page, "Good").click();
+  await expectCard(page, "Pocket Small question 1");
+  expect(await blobState(page, url)).toBe("revoked");
+  // The next card's picture (on its answer side) is the only one alive.
+  const live = [];
+  for (const made of await appBlobUrls(page)) {
+    if ((await blobState(page, made)) === "loaded") {
+      live.push(made);
+    }
+  }
+  expect(live).toHaveLength(1);
+});
+
+test("leaving the study screen frees the card's blob URLs", async ({ page }) => {
+  await recordBlobUrls(page);
+  await openApp(page);
+  await importDeck(page, SMALL);
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  const [url] = await appBlobUrls(page);
+  expect(await blobState(page, url)).toBe("loaded");
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible();
+  await expect.poll(() => blobState(page, url)).toBe("revoked");
+});
+
+test("the card frame is sandboxed without the app's origin", async ({ page }) => {
+  await openApp(page);
+  await importDeck(page, SMALL);
+  await study(page, "Pocket Small");
+  await expectCard(page, "ما هو القلب؟");
+  const frame = page.getByTestId("card-frame");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  // Its scripts run in an opaque origin: no access to the app or its storage.
+  const origin = await card(page).locator("body").evaluate(() => {
+    let parentReachable = true;
+    try {
+      void (parent as Window).document.title;
+    } catch {
+      parentReachable = false;
+    }
+    return { origin: self.origin, parentReachable };
+  });
+  expect(origin).toEqual({ origin: "null", parentReachable: false });
+});

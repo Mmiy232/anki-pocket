@@ -142,6 +142,9 @@ test("import keeps learning progress and deck options", async ({ page }) => {
 });
 
 test("re-import with progress does not restore it for notes imported without it", async ({ page }) => {
+  // This pins rslib's documented import behaviour (Anki 26.11): notes already in the
+  // collection keep their cards as they are; an import adds the cards of new notes only.
+  // If a later Anki changes that, this test says so.
   // What an import without scheduling (the app before this fix) left behind: all new.
   await load(page);
   const before = await importFile(page, PROGRESS, { withScheduling: false, withDeckConfigs: false });
@@ -154,10 +157,36 @@ test("re-import with progress does not restore it for notes imported without it"
   expect(again.error).toBeUndefined();
   expect(again.result?.notesAdded).toBe(0);
   const after = await progressState(page);
-  console.log(JSON.stringify({ reimport: again.result, after }));
   expect(after.reviewCards).toBe(0);
   expect(after.reviewed).toBe(0);
   expect(after.counts.reviewCount).toBe(0);
+});
+
+test("re-import after studying keeps the user's progress", async ({ page }) => {
+  // The user studies, then imports the same package again (a newer copy of their deck,
+  // say): what they studied here stays, and no note or card is doubled.
+  await load(page);
+  expect((await importFile(page, PROGRESS)).result).toEqual({ notesAdded: 8, notesUpdated: 0 });
+  const deckId = await page.evaluate(() => window.spike.deckIdByName("Pocket Progress"));
+  const studied: { cardId: string; reps: number }[] = [];
+  for (let i = 0; i < 3; i++) {
+    const shown = await page.evaluate((id) => window.spike.reviewNext(id), deckId);
+    expect(shown).not.toBeNull();
+    await page.evaluate(() => window.spike.reviewAnswer(3)); // Easy: due in days
+    studied.push({ cardId: shown!.cardId, reps: await page.evaluate((cid) => window.spike.cardReps(cid), shown!.cardId) });
+  }
+  const countsAfterStudy = await page.evaluate((id) => window.spike.reviewCounts(id), deckId);
+  const cardsBefore = await page.evaluate(() => window.spike.searchCount('deck:"Pocket Progress"'));
+
+  const again = await importFile(page, PROGRESS);
+  expect(again.error).toBeUndefined();
+  expect(again.result?.notesAdded).toBe(0);
+  expect(await page.evaluate(() => window.spike.noteCount())).toBe(8);
+  expect(await page.evaluate(() => window.spike.searchCount('deck:"Pocket Progress"'))).toBe(cardsBefore);
+  for (const { cardId, reps } of studied) {
+    expect(await page.evaluate((cid) => window.spike.cardReps(cid), cardId)).toBe(reps);
+  }
+  expect(await page.evaluate((id) => window.spike.reviewCounts(id), deckId)).toEqual(countsAfterStudy);
 });
 
 test("imports big deck without exhausting memory", async ({ playwright, browserName }, testInfo) => {

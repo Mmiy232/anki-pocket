@@ -12,8 +12,11 @@ export type Screen = { name: string; props?: Record<string, unknown> };
 /** A screen in a stack, with the key the shell renders it by (unique for the app's life). */
 export type StackEntry = { key: number; screen: Screen };
 
-/** What changed last: decides how screens move (slide in, slide out, or not at all). */
-export type NavChange = "push" | "pop" | "tab";
+/**
+ * What changed last: decides how screens move (slide in, slide out, or not at all).
+ * "replace": a new screen slides in over the top one, which then goes.
+ */
+export type NavChange = "push" | "pop" | "replace" | "tab";
 
 export class Nav {
   /** The selected tab. */
@@ -49,6 +52,18 @@ export class Nav {
   push(screen: Screen): void {
     this.last = "push";
     this.#stacks[this.tab].push({ key: this.#nextKey++, screen });
+  }
+
+  /**
+   * Puts a new screen in place of the top one of the selected tab (it slides in over
+   * it), so Back goes to the screen below both. A tab's first screen stays.
+   */
+  replace(screen: Screen): void {
+    const stack = this.#stacks[this.tab];
+    if (stack.length > 1) {
+      this.last = "replace";
+      stack[stack.length - 1] = { key: this.#nextKey++, screen };
+    }
   }
 
   /** Goes back one screen in the selected tab (it slides out); the first screen stays. */

@@ -1,9 +1,12 @@
 <script lang="ts">
   // The bottom tab bar: translucent, above the home indicator. Tapping the selected
-  // tab again goes back to its first screen (nav.select).
+  // tab again goes back to its first screen (nav.select). A screen like Study hides
+  // it (`hidden`): it slides down out of view.
   import { nav, TABS, type Tab } from "../nav.svelte";
   import { TAB_TITLES } from "../titles";
   import Icon from "./Icon.svelte";
+
+  let { hidden = false }: { hidden?: boolean } = $props();
 
   function onkeydown(event: KeyboardEvent, tab: Tab): void {
     // Arrow keys move between tabs (the ARIA tabs pattern).
@@ -17,7 +20,7 @@
   }
 </script>
 
-<div class="tab-bar chrome" role="tablist" aria-label="Tabs">
+<div class="tab-bar chrome" class:hidden role="tablist" aria-label="Tabs" inert={hidden}>
   {#each TABS as tab (tab)}
     {@const selected = nav.tab === tab}
     <button
@@ -50,6 +53,15 @@
     -webkit-backdrop-filter: saturate(180%) blur(20px);
     backdrop-filter: saturate(180%) blur(20px);
     box-shadow: 0 -0.5px 0 var(--bar-hairline);
+    transition: transform var(--push-ms) var(--ease-ios);
+  }
+
+  .tab-bar.hidden {
+    transform: translate3d(0, 100%, 0);
+    visibility: hidden;
+    transition:
+      transform var(--push-ms) var(--ease-ios),
+      visibility 0s linear var(--push-ms);
   }
 
   button {

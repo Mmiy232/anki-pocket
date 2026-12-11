@@ -1,0 +1,437 @@
+<script lang="ts">
+  // The Study screen of a deck, as in AnkiMobile: the deck's counts (the current card's
+  // kind underlined), the card in a sandboxed frame (card-frame.ts) filling the screen,
+  // and at the bottom "Show Answer" (tapping the card does it too), then the four answer
+  // buttons, each with the interval it promises above it.
+  // No answer is ever lost: the card stays on screen until answer() has saved it; if
+  // saving fails the error shows with "Try again" and the card stays. When the deck
+  // has nothing left, the Congrats screen takes this one's place.
+  import { onMount } from "svelte";
+  import { answer, nextCard, type Rating, type ReviewCard } from "../../engine/review";
+  import { QueuedCards_Queue } from "../../engine/proto/anki/scheduler_pb";
+  import { cardAssetsBase, cardDocument, frameMedia } from "../card-frame";
+  import { nav } from "../nav.svelte";
+  import Button from "../ui/Button.svelte";
+  import Icon from "../ui/Icon.svelte";
+  import NavBar from "../ui/NavBar.svelte";
+  import Spinner from "../ui/Spinner.svelte";
+
+  let { deckId, title }: { deckId: bigint; title: string } = $props();
+
+  const RATINGS = [
+    { rating: 0, name: "Again" },
+    { rating: 1, name: "Hard" },
+    { rating: 2, name: "Good" },
+    { rating: 3, name: "Easy" },
+  ] as const satisfies readonly { rating: Rating; name: string }[];
+
+  /** The card on screen. Raw: answer() knows a card by its QueuedCard object. */
+  let current = $state.raw<ReviewCard | undefined>();
+  /** Its answer side is shown. */
+  let revealed = $state(false);
+  /**
+   * Waiting for the engine: a card is loading (the first, or the next once the answer
+   * is saved: the answered card stays on screen meanwhile) or answer() is saving.
+   */
+  let busy = $state(true);
+  /** What went wrong, with the way to try again; shown in place of the buttons. */
+  let failure = $state<{ title: string; message: string; retry: () => void } | undefined>();
+  let night = $state(false);
+  let frame = $state<HTMLIFrameElement>();
+  /** The frame's scripts have run for the page shown (MathJax typeset). */
+  let ready = $state(false);
+  /** The screen is gone: late results are dropped (and their media freed). */
+  let gone = false;
+
+  /** The side shown, its media as tokens, and the Blobs the frame asks for by them. */
+  const side = $derived(current ? frameMedia(revealed ? current.answerHtml : current.questionHtml, current.media) : undefined);
+  const doc = $derived(
+    current && side
+      ? cardDocument({
+          html: side.html,
+          css: current.css,
+          ord: current.ord,
+          night,
+          fontScale: 1,
+          base: cardAssetsBase(),
+        })
+      : undefined,
+  );
+  const counts = $derived(current?.counts);
+  const queue = $derived(current?.card.queue);
+
+  $effect(() => {
+    void doc;
+    ready = false;
+  });
+
+  /** Puts `next` on screen (frees the card shown before), or the Congrats screen if null. */
+  function show(next: ReviewCard | null): void {
+    const before = current;
+    current = next ?? undefined;
+    revealed = false;
+    busy = false;
+    before?.release();
+    if (!next) {
+      nav.replace({ name: "congrats", props: { title, deckId } });
+    }
+  }
+
+  /** Loads the deck's next card (the first one, or again after a failure). */
+  async function load(): Promise<void> {
+    failure = undefined;
+    busy = true;
+    try {
+      const next = await nextCard(deckId);
+      if (gone) {
+        next?.release();
+        return;
+      }
+      show(next);
+    } catch (e) {
+      if (!gone) {
+        failure = { title: "Couldn't load the next card", message: messageOf(e), retry: () => void load() };
+      }
+    }
+  }
+
+  function reveal(): void {
+    if (current && !revealed && !busy && !failure) {
+      revealed = true;
+    }
+  }
+
+  /**
+   * Saves the answer, then shows the next card. The card stays until the answer is
+   * saved; if that fails, "Try again" (`retry`) saves the same answer again.
+   */
+  async function rate(rating: Rating, retry = false): Promise<void> {
+    const card = current;
+    if (!card || !revealed || busy || (failure && !retry)) {
+      return;
+    }
+    failure = undefined;
+    busy = true;
+    try {
+      await answer(card.card, rating);
+    } catch (e) {
+      if (!gone) {
+        busy = false;
+        failure = { title: "Couldn't save your answer", message: messageOf(e), retry: () => void rate(rating, true) };
+      }
+      return;
+    }
+    if (!gone) {
+      await load();
+    }
+  }
+
+  function messageOf(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  /** Anki's night mode follows the app's theme (Settings, else the system). */
+  function nightMode(): boolean {
+    const theme = document.documentElement.dataset.theme;
+    return theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+
+  /** Messages of the card frame (public/anki/pocket-card.js). */
+  function onmessage(event: MessageEvent): void {
+    if (!frame || event.source !== frame.contentWindow) {
+      return;
+    }
+    const type = (event.data as { pocketCard?: unknown } | null)?.pocketCard;
+    if (type === "media") {
+      // An opaque origin: "*" is the only target that reaches it. It is our frame (source checked above).
+      frame.contentWindow?.postMessage({ pocketMedia: side?.blobs ?? {} }, "*");
+    } else if (type === "tap") {
+      reveal();
+    } else if (type === "ready") {
+      ready = true;
+    }
+  }
+
+  /** A hardware keyboard: space or Enter shows the answer, 1–4 answer. */
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || nav.current.name !== "study") {
+      return;
+    }
+    if ((event.key === " " || event.key === "Enter") && !revealed && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      reveal();
+    } else if (revealed && /^[1-4]$/.test(event.key)) {
+      event.preventDefault();
+      void rate((Number(event.key) - 1) as Rating);
+    }
+  }
+
+  onMount(() => {
+    night = nightMode();
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => (night = nightMode());
+    scheme.addEventListener("change", update);
+    const themes = new MutationObserver(update);
+    themes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    void load();
+    return () => {
+      gone = true;
+      scheme.removeEventListener("change", update);
+      themes.disconnect();
+      current?.release();
+    };
+  });
+</script>
+
+<svelte:window {onmessage} {onkeydown} />
+
+<div class="study" class:night>
+  <NavBar {title}>
+    {#snippet trailing()}
+      <button type="button" class="bar-button" aria-label="Undo" disabled>
+        <Icon name="undo" size={24} weight={2} />
+      </button>
+      <button type="button" class="bar-button" aria-label="More" disabled>
+        <Icon name="more" size={24} weight={1.8} />
+      </button>
+    {/snippet}
+  </NavBar>
+
+  <div class="counts chrome" data-testid="study-counts" role="group" aria-label="Cards left">
+    {#if counts}
+      <span class="count new" data-count="new" aria-current={queue === QueuedCards_Queue.NEW}>{counts.newCount}</span>
+      <span class="count learn" data-count="learn" aria-current={queue === QueuedCards_Queue.LEARNING}
+        >{counts.learnCount}</span
+      >
+      <span class="count due" data-count="due" aria-current={queue === QueuedCards_Queue.REVIEW}>{counts.reviewCount}</span>
+    {/if}
+  </div>
+
+  <div class="card-area">
+    {#if doc}
+      <iframe
+        bind:this={frame}
+        data-testid="card-frame"
+        data-ready={ready ? "" : undefined}
+        title="Card"
+        sandbox="allow-scripts"
+        srcdoc={doc}
+      ></iframe>
+    {:else if !failure}
+      <div class="loading"><Spinner label="Loading the card" /></div>
+    {/if}
+  </div>
+
+  <div class="bottom chrome">
+    {#if failure}
+      <div class="failure" role="alert">
+        <p class="failure-title">{failure.title}</p>
+        <p class="failure-message">{failure.message}</p>
+        <Button variant="tinted" wide onclick={failure.retry}>Try again</Button>
+      </div>
+    {:else if revealed}
+      <div class="answers">
+        {#each RATINGS as { rating, name } (rating)}
+          <button
+            type="button"
+            class="answer {name.toLowerCase()}"
+            data-answer={name}
+            disabled={busy}
+            onclick={() => void rate(rating)}
+          >
+            <span class="interval" data-interval>{current?.intervals[rating]}</span>
+            <span class="label" data-label>{name}</span>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <Button variant="tinted" wide disabled={busy || !current} onclick={reveal}>Show Answer</Button>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .study {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    /* Anki's card background (Basic: white; night mode: Anki's --canvas). */
+    background: #ffffff;
+  }
+
+  .study.night {
+    background: #2c2c2c;
+  }
+
+  .bar-button {
+    display: grid;
+    place-items: center;
+    width: var(--touch);
+    height: var(--touch);
+    color: var(--tint);
+  }
+
+  .bar-button:disabled {
+    color: var(--label-tertiary);
+    cursor: default;
+  }
+
+  .counts {
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+    min-height: 28px;
+    padding: 4px calc(var(--safe-right) + 16px) 6px calc(var(--safe-left) + 16px);
+    font: 600 15px/18px var(--font);
+    letter-spacing: -0.24px;
+    font-variant-numeric: tabular-nums;
+    background: var(--bar);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    box-shadow: 0 0.5px 0 var(--bar-hairline);
+  }
+
+  .count {
+    min-width: 20px;
+    text-align: center;
+    text-underline-offset: 3px;
+    text-decoration-thickness: 2px;
+  }
+
+  .count[aria-current="true"] {
+    text-decoration-line: underline;
+  }
+
+  .new {
+    color: var(--tint);
+  }
+
+  .learn {
+    color: var(--red);
+  }
+
+  .due {
+    color: var(--green);
+  }
+
+  .card-area {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+
+  iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    color-scheme: normal;
+  }
+
+  .loading {
+    display: flex;
+    justify-content: center;
+    padding-top: 22vh;
+  }
+
+  .bottom {
+    display: flex;
+    justify-content: center;
+    min-height: 74px;
+    padding: 12px calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 12px) calc(var(--safe-left) + 12px);
+    background: var(--bar);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    box-shadow: 0 -0.5px 0 var(--bar-hairline);
+  }
+
+  .bottom :global(.button.wide) {
+    max-width: none;
+  }
+
+  .answers {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+
+  .answer {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    min-height: 54px;
+    padding: 6px 2px;
+    border-radius: 12px;
+    background: var(--fill-tertiary);
+    transition:
+      opacity 120ms,
+      background-color 120ms;
+  }
+
+  .answer:active:not(:disabled) {
+    background: var(--fill);
+  }
+
+  .answer:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .interval {
+    font: 400 13px/16px var(--font);
+    letter-spacing: -0.08px;
+    color: var(--label-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .label {
+    font: 600 17px/22px var(--font);
+    letter-spacing: -0.41px;
+  }
+
+  .again .label {
+    color: var(--red);
+  }
+
+  .hard .label {
+    color: var(--orange);
+  }
+
+  .good .label {
+    color: var(--green);
+  }
+
+  .easy .label {
+    color: var(--tint);
+  }
+
+  .failure {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .failure-title {
+    margin: 0;
+    font: 600 17px/22px var(--font);
+    color: var(--red);
+  }
+
+  .failure-message {
+    margin: 0 0 8px;
+    max-width: 340px;
+    font: 400 15px/20px var(--font);
+    letter-spacing: -0.24px;
+    color: var(--label-secondary);
+    overflow-wrap: anywhere;
+  }
+</style>

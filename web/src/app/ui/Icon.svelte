@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The app's line icons (original drawings, 24×24, in the current text colour). */
-  export type IconName = "decks" | "browse" | "add" | "stats" | "settings" | "chevron-left" | "chevron-right" | "external" | "tabs" | "check" | "alert";
+  export type IconName = "decks" | "browse" | "add" | "stats" | "settings" | "chevron-left" | "chevron-right" | "external" | "tabs" | "check" | "alert" | "undo" | "more" | "done";
 </script>
 
 <script lang="ts">
@@ -53,6 +53,18 @@
     <path d="m5 12.5 4.5 4.5L19 7.5" />
   {:else if name === "alert"}
     <path d="M12 7.5v6M12 17h.01" />
+  {:else if name === "undo"}
+    <!-- An arrow turning back. -->
+    <path d="M9 14 4.5 9.5 9 5" />
+    <path d="M4.5 9.5h10a5 5 0 0 1 0 10H11" />
+  {:else if name === "more"}
+    <!-- Three dots in a circle. -->
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8 12h.01M12 12h.01M16 12h.01" stroke-width="2.6" />
+  {:else if name === "done"}
+    <!-- A finished deck: a check in a circle. -->
+    <circle cx="12" cy="12" r="9" />
+    <path d="m7.8 12.3 2.9 2.9 5.5-5.9" />
   {/if}
 </svg>
 

@@ -6,7 +6,8 @@ import { ensureIsolation } from "./coi";
 import { call, closeEngine } from "./engine/client";
 import { importPackage, type ImportProgress, type PackageOptions } from "./engine/importer";
 import { FILE_BEGIN, FILE_END, FILE_REMOVE, MEMORY } from "./engine/ops";
-import { answer, cardDocument, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
+import { answer, deckCounts, nextCard, type QueuedCard, type Rating, type ReviewCard } from "./engine/review";
+import { cardAssetsBase, cardDocument } from "./app/card-frame";
 import { closeCollection, openCollection, storageUsage } from "./engine/storage";
 import { restartEngine, startSession as startEngineSession, type SessionOptions, type SessionState } from "./engine/session";
 import { Card, CardId } from "./engine/proto/anki/cards_pb";
@@ -273,17 +274,26 @@ export interface ShownCard {
   intervals: [string, string, string, string];
 }
 
+/** The spike's card page: the app's card frame document, without night mode. */
+function spikeCardDocument(html: string, css: string, ord = 0): string {
+  return cardDocument({ html, css, ord, night: false, fontScale: 1, base: cardAssetsBase() });
+}
+
 /** Shows the next card of the deck (question side) in the iframe; null if nothing is due. */
 async function reviewNext(deckId: string): Promise<ShownCard | null> {
   deckOnScreen = deckId;
+  const before = shown;
   shown = (await nextCard(BigInt(deckId))) ?? undefined;
   answerRow().replaceChildren();
   if (!shown) {
-    cardFrame().srcdoc = cardDocument("Done for today", "");
+    cardFrame().srcdoc = spikeCardDocument("Done for today", "");
     showAnswerButton().disabled = true;
+    before?.release();
     return null;
   }
-  cardFrame().srcdoc = cardDocument(shown.questionHtml, shown.css);
+  cardFrame().srcdoc = spikeCardDocument(shown.questionHtml, shown.css, shown.ord);
+  // The card shown before is off screen now: free its pictures.
+  before?.release();
   showAnswerButton().disabled = false;
   return { cardId: shown.card.card!.id.toString(), ...pick(shown) };
 }
@@ -297,7 +307,7 @@ function reviewShowAnswer(): void {
   if (!shown) {
     throw new Error("no card on screen");
   }
-  cardFrame().srcdoc = cardDocument(shown.answerHtml, shown.css);
+  cardFrame().srcdoc = spikeCardDocument(shown.answerHtml, shown.css, shown.ord);
   const names = ["Again", "Hard", "Good", "Easy"];
   answerRow().replaceChildren(
     ...shown.intervals.map((interval, rating) => {
@@ -315,11 +325,16 @@ async function reviewAnswer(rating: Rating): Promise<void> {
     throw new Error("no card on screen");
   }
   // Clear the card and the buttons before waiting: a second tap finds nothing to answer.
-  const card: QueuedCard = shown.card;
+  const answered = shown;
+  const card: QueuedCard = answered.card;
   shown = undefined;
   answerRow().replaceChildren();
-  await answer(card, rating);
-  await reviewNext(deckOnScreen!);
+  try {
+    await answer(card, rating);
+    await reviewNext(deckOnScreen!);
+  } finally {
+    answered.release();
+  }
 }
 
 /** Test helper: answers the card on screen twice, at once or one after the other. */

@@ -1,0 +1,26 @@
+# Vendored Anki files
+
+The files in this folder, except `pocket-card.js` and this note, come from
+**Anki 26.11** (https://github.com/ankitects/anki, commit
+`3bd448040c3dd432134fa2e0284dd9a703b0b726`), the same version as the engine. They
+were taken from the Anki 26.11 Windows build (`_aqt/data/web/`) and keep Anki's
+licence, **GNU AGPL-3.0-or-later** (MathJax itself is Apache-2.0, as shipped by Anki).
+
+| File here | From Anki's `_aqt/data/web/` | Changes |
+| --- | --- | --- |
+| `reviewer.css` | `css/reviewer.css` | `sourceMappingURL` comment removed (the map is not shipped) |
+| `webview.css` | `css/webview.css` | same; provides the colour variables (`--canvas`, `--fg`, ...) that `reviewer.css` uses |
+| `mathjax.js` | `js/mathjax.js` (Anki's MathJax configuration) | `loader.paths.mathjax` points next to this file instead of `/_anki/js/vendor/mathjax` |
+| `js/vendor/mathjax/tex-chtml-full.js` | `js/vendor/mathjax/tex-chtml-full.js` (MathJax 3.2.2) | none |
+| `js/vendor/mathjax/output/chtml/fonts/woff-v2/*.woff` | same path | none |
+
+Only what MathJax needs to typeset TeX in CommonHTML is here: the combined component
+and its fonts (it fetches only the fonts a card uses). Left out on purpose:
+`js/vendor/mathjax/a11y/` and `js/vendor/mathjax/sre/` (accessibility extensions and
+speech rules, loaded only if a reader turns them on in MathJax's context menu, which
+cannot keep its settings in the card frame anyway: no storage in an opaque origin),
+Anki's `reviewer.js` (the app shows and answers cards itself) and jQuery.
+
+`pocket-card.js` is Anki Pocket's own (AGPL-3.0-or-later): the small script that runs
+in the card frame after MathJax (puts the card's media in place, typesets, scrolls to the
+answer, reports taps).

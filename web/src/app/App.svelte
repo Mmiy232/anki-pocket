@@ -8,19 +8,28 @@
   import { onEngineRestart, startSession } from "../engine/session";
   import { nav, TABS, type Screen } from "./nav.svelte";
   import Boot from "./screens/Boot.svelte";
+  import Congrats from "./screens/Congrats.svelte";
   import Decks from "./screens/Decks.svelte";
   import Placeholder from "./screens/Placeholder.svelte";
   import Settings from "./screens/Settings.svelte";
+  import Study from "./screens/Study.svelte";
   import ScreenHost from "./ui/ScreenHost.svelte";
   import TabBar from "./ui/TabBar.svelte";
 
-  type Registered = { component: Component<any>; props?: Record<string, unknown> };
+  type Registered = {
+    component: Component<any>;
+    props?: Record<string, unknown>;
+    /** The tab bar slides away while this screen is on top (iOS's hidesBottomBarWhenPushed). */
+    hidesTabBar?: boolean;
+  };
 
   /** Every screen the app can show, by name. A tab's first screen is named after the tab. */
   const screens: Record<string, Registered> = {
     decks: { component: Decks },
-    /** A deck's study screen: `{ deckId: bigint, title: deck name }`. Built in Task 5. */
-    study: { component: Placeholder, props: { message: "Studying comes in the next update" } },
+    /** A deck's study screen: `{ deckId: bigint, title: deck name }`. */
+    study: { component: Study, hidesTabBar: true },
+    /** A finished deck: `{ title: deck name }`. Study replaces itself with it (nav.replace). */
+    congrats: { component: Congrats, hidesTabBar: true },
     browse: { component: Placeholder, props: { title: "Browse", large: true, icon: "browse" } },
     add: { component: Placeholder, props: { title: "Add", large: true, icon: "add" } },
     stats: { component: Placeholder, props: { title: "Stats", large: true, icon: "stats" } },
@@ -117,19 +126,30 @@
 
   // --- Push and pop ---------------------------------------------------------------
 
+  const tabBarHidden = $derived(screens[nav.stack().at(-1)!.screen.name]?.hidesTabBar === true);
+
   const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   /** Fast start, long soft landing, like an iOS push. */
   const easeIos = (t: number) => 1 - Math.pow(1 - t, 4);
 
-  /** The top screen slides in from the right on push and out to the right on pop; nothing else moves. */
+  /**
+   * The top screen slides in from the right on push and out to the right on pop; nothing
+   * else moves. On replace the new screen slides in over the old one, which goes after.
+   */
   function slide(_node: Element, { when }: { when: "push" | "pop" }) {
-    if (nav.last !== when || reducedMotion()) {
+    const replacing = nav.last === "replace";
+    if (reducedMotion() || (nav.last !== when && !replacing)) {
       return { duration: 0 };
+    }
+    if (replacing && when === "pop") {
+      // The old screen stays where it is, under the new one, until that has slid in.
+      return { duration: 380 };
     }
     return {
       duration: 380,
       easing: easeIos,
-      css: (_t: number, u: number) => `transform: translate3d(${u * 100}%, 0, 0); box-shadow: var(--push-shadow);`,
+      css: (_t: number, u: number) =>
+        `transform: translate3d(${u * 100}%, 0, 0); box-shadow: var(--push-shadow);${replacing ? " z-index: 1;" : ""}`,
     };
   }
 </script>
@@ -155,7 +175,7 @@
         {/each}
       </div>
     {/each}
-    <TabBar />
+    <TabBar hidden={tabBarHidden} />
   </div>
 {:else if boot.kind === "starting"}
   <Boot title="Anki Pocket" busy message="Opening your collection…" />
