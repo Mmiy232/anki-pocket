@@ -3,11 +3,12 @@
   // (session.ts), then shows the tabs, each with its own push stack (nav.svelte.ts).
   // Screens are registered by name in `screens` below. In the built app it follows the
   // service worker (sw.js: offline cache) for new versions and shows the update banner
-  // on every screen but Study (update.svelte.ts); nothing reloads while Study is open.
+  // (update.svelte.ts), but not while Study is open or an import runs: nothing reloads then.
   import { onMount, type Component } from "svelte";
   import { fade } from "svelte/transition";
   import { ensureIsolation, registerServiceWorker } from "../coi";
   import { onEngineRestart, startSession } from "../engine/session";
+  import { closeCollection } from "../engine/storage";
   import { nav, TABS, type Screen } from "./nav.svelte";
   import { applyTheme, settings } from "./settings.svelte";
   import Boot from "./screens/Boot.svelte";
@@ -75,7 +76,9 @@
 
   /** The Study screen is open (on top or under another screen): no update banner, no reload. */
   const studying = $derived(nav.isOpen("study"));
-  $effect(() => updates.hold(studying));
+  $effect(() => updates.hold("study", studying));
+  // The update's reload closes the collection first (SQLite writes everything to the file).
+  updates.beforeReload(() => closeCollection());
 
   async function begin(): Promise<void> {
     boot = { kind: "starting" };
@@ -217,7 +220,7 @@
   <Boot title={boot.title} message={boot.message} action="Try again" onaction={boot.retry} />
 {/if}
 
-{#if updates.ready && !studying}
+{#if updates.ready && !updates.held}
   <UpdateBanner onapply={() => updates.applyUpdate()} />
 {/if}
 

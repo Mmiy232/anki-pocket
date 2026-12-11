@@ -141,6 +141,9 @@ export async function call(
     if (injected && !injected.afterEngine) {
       throw injectedError(method, injected);
     }
+    if (import.meta.env.DEV) {
+      await injectedDelay(method);
+    }
     const output = await send({ id: nextId++, method, input }, options.timeoutMs);
     if (injected) {
       throw injectedError(method, injected);
@@ -180,6 +183,29 @@ export function failNextCall(method: string, message: string, options: InjectedF
     throw new Error("failNextCall is a test hook of the dev server");
   }
   injectedFailures.set(method, { ...options, message });
+}
+
+/** Delays injected by tests (delayNextCall), in ms, by method. */
+const injectedDelays = new Map<string, number>();
+
+/**
+ * Test hook, on the dev server only (window.__pocket): the next `call` of `method`
+ * waits `ms` before it is sent to the engine (an engine that takes its time).
+ */
+export function delayNextCall(method: string, ms: number): void {
+  if (!import.meta.env.DEV) {
+    throw new Error("delayNextCall is a test hook of the dev server");
+  }
+  injectedDelays.set(method, ms);
+}
+
+function injectedDelay(method: string): Promise<void> | undefined {
+  const ms = injectedDelays.get(method);
+  if (ms === undefined) {
+    return undefined;
+  }
+  injectedDelays.delete(method);
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function injectedFailure(method: string): (InjectedFailure & { message: string }) | undefined {

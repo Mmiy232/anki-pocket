@@ -4,7 +4,7 @@
 // over to sw.js by itself: no banner, no reload. The browser flow is in
 // offline.browser.test.ts.
 import { describe, expect, it, vi } from "vitest";
-import { Updates, type UpdateRegistration, type UpdateWorker } from "../src/app/update.svelte";
+import { RELOAD_CLOSE_TIMEOUT_MS, Updates, type UpdateRegistration, type UpdateWorker } from "../src/app/update.svelte";
 
 const SW = "https://example.test/anki-pocket/sw.js";
 const LEGACY = "https://example.test/anki-pocket/coi-sw.js";
@@ -84,11 +84,70 @@ describe("updates (node)", () => {
     registration.waiting = new FakeWorker(SW);
     updates.watch(registration);
     updates.applyUpdate();
-    updates.hold(true); // Study opened before the new worker took over
+    updates.hold("study", true); // Study opened before the new worker took over
     takeOver(SW);
     expect(reload).not.toHaveBeenCalled();
-    updates.hold(false);
+    updates.hold("study", false);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds for every reason given (Study, an import): the banner hides and the reload waits for all", () => {
+    const { updates, registration, reload, takeOver } = setUp(SW);
+    registration.waiting = new FakeWorker(SW);
+    updates.watch(registration);
+    expect(updates.held).toBe(false);
+    updates.applyUpdate();
+    updates.hold("import", true);
+    expect(updates.held).toBe(true);
+    updates.hold("study", true);
+    takeOver(SW);
+    updates.hold("study", false);
+    expect(updates.held).toBe(true); // the import still runs
+    expect(reload).not.toHaveBeenCalled();
+    updates.hold("import", false);
+    expect(updates.held).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the collection before reloading", async () => {
+    const { updates, registration, reload, takeOver } = setUp(SW);
+    let closed!: () => void;
+    const close = vi.fn(() => new Promise<void>((resolve) => (closed = resolve)));
+    updates.beforeReload(close);
+    registration.waiting = new FakeWorker(SW);
+    updates.watch(registration);
+    updates.applyUpdate();
+    takeOver(SW);
+    expect(close).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(reload).not.toHaveBeenCalled(); // not while the collection is closing
+    closed();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
+  it("reloads anyway when closing the collection fails or takes too long", async () => {
+    vi.useFakeTimers();
+    try {
+      const failing = setUp(SW);
+      failing.updates.beforeReload(() => Promise.reject(new Error("engine gone")));
+      failing.updates.watch(failing.registration);
+      failing.takeOver(SW);
+      failing.updates.applyUpdate();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(failing.reload).toHaveBeenCalledTimes(1);
+
+      const stuck = setUp(SW);
+      stuck.updates.beforeReload(() => new Promise<void>(() => {}));
+      stuck.updates.watch(stuck.registration);
+      stuck.takeOver(SW);
+      stuck.updates.applyUpdate();
+      await vi.advanceTimersByTimeAsync(RELOAD_CLOSE_TIMEOUT_MS - 1);
+      expect(stuck.reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(stuck.reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not offer or reload for the legacy coi-sw.js handing over to sw.js", () => {

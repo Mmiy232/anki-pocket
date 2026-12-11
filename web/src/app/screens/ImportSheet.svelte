@@ -24,12 +24,14 @@
 <script lang="ts">
   // The import sheet: copies the picked file into the engine (progress in bytes), then
   // shows "Importing…" while the engine imports it, then the result or the error.
-  // It cannot be closed while the import runs. The parent starts it with `run(file)`.
+  // It cannot be closed while the import runs, and no update reloads the page meanwhile.
+  // The parent starts it with `run(file)`.
   import { importPackage, type ImportProgress, type ImportResult } from "../../engine/importer";
   import { formatBytes, plural } from "../format";
   import Icon from "../ui/Icon.svelte";
   import Sheet from "../ui/Sheet.svelte";
   import Spinner from "../ui/Spinner.svelte";
+  import { updates } from "../update.svelte";
 
   let { onimported }: { /** Called after a successful import (the deck list reloads). */ onimported: (result: ImportResult) => void } =
     $props();
@@ -44,6 +46,13 @@
   let fileName = $state("");
   let status = $state<Status>({ kind: "copy", done: 0, total: 0 });
   const busy = $derived(status.kind === "copy" || status.kind === "import");
+
+  // While the import runs no update may reload the page (it would stop the engine in
+  // the middle of it): the update banner hides.
+  $effect(() => {
+    updates.hold("import", open && busy);
+    return () => updates.hold("import", false);
+  });
 
   /** Opens the sheet and imports `file`. Resolves when the import has ended, either way. */
   export async function run(file: File): Promise<void> {

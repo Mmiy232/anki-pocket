@@ -242,3 +242,24 @@ test("wrong file shows the plain message", async ({ page }, testInfo) => {
   // Nothing was imported.
   await expect(page.getByText("No decks yet")).toBeVisible();
 });
+
+test("the update banner is hidden while an import runs", async ({ page }) => {
+  await openApp(page);
+  // A new version waits (the dev server has no service worker: set as sw.js would).
+  await page.evaluate(() => (window.__pocket!.updates.ready = true));
+  const banner = page.getByTestId("update-banner");
+  await expect(banner).toBeVisible();
+
+  // The engine takes its time with the import: the banner cannot be tapped meanwhile
+  // (its reload would stop the engine in the middle of it).
+  await page.evaluate(() => window.__pocket!.delayNextCall("importAnkiPackage", 2_500));
+  await pickWithImport(page, SMALL);
+  const sheet = page.getByRole("dialog", { name: "Import" });
+  await expect(sheet.getByText("Importing…")).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  await expect(sheet.getByText("20 notes added, 0 updated")).toBeVisible({ timeout: 60_000 });
+  // Done: it may be offered again.
+  await expect(banner).toBeVisible();
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(banner).toBeVisible();
+});

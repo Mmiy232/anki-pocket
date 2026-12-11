@@ -1,9 +1,12 @@
 // Updates of the app: a new version of the service worker (src/sw.ts, a new build) is
-// installed in the background and waits; the app then shows the banner (UpdateBanner,
-// not on the Study screen). A tap lets the new worker take over (SKIP_WAITING) and
-// reloads once it controls the page, never while the Study screen is open: a reload
-// waits for it to close. Answers are saved one by one, but the card must not vanish
-// mid-card.
+// installed in the background and waits; the app then shows the banner (UpdateBanner).
+// A tap lets the new worker take over (SKIP_WAITING) and reloads once it controls the
+// page. Nothing reloads while the app holds it (`hold`, for each reason: the Study
+// screen is open, an import runs), and the banner hides meanwhile: a reload waits until
+// no reason is left. Answers are saved one by one, but the card must not vanish
+// mid-card, and a reload would stop the engine in the middle of an import. Before the
+// reload the collection is closed (`beforeReload`, at most RELOAD_CLOSE_TIMEOUT_MS), so
+// SQLite has written everything to the collection file.
 // The legacy coi-sw.js (before sw.js) hands over to sw.js by itself: sw.js takes over
 // at once, with no banner and no reload (the page already runs the build it caches).
 // The browser looks for a new sw.js at each launch; an app left open looks when it
@@ -39,6 +42,9 @@ export const SKIP_WAITING = { type: "SKIP_WAITING" } as const;
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/** How long closing the collection may take before the update's reload goes ahead anyway. */
+export const RELOAD_CLOSE_TIMEOUT_MS = 3_000;
+
 /** The legacy worker, which only added the isolation headers. */
 const isLegacy = (scriptURL: string) => /\/coi-sw\.js$/.test(new URL(scriptURL).pathname);
 
@@ -51,10 +57,16 @@ export class Updates {
   #controllerUrl: string | null = null;
   /** The user asked for the update: reload once the new worker controls the page. */
   #applying = false;
-  /** A reload is due, waiting for the Study screen to close. */
+  /** A reload is due, waiting until nothing holds it. */
   #reloadDue = false;
-  /** The Study screen is open: no reload now. */
-  #held = false;
+  /** Why nothing may reload now ("study", "import"...). */
+  #holds = new Set<string>();
+  /** Something holds the app (see `hold`): no banner, no reload. */
+  held = $state(false);
+  /** Run before the reload (closes the collection); the reload waits for it, a while. */
+  #beforeReload: (() => Promise<unknown>) | undefined;
+  /** The reload has begun (the collection is closing). */
+  #reloading = false;
   /** Another tab let a new version of sw.js take over this page. */
   #newVersionControls = false;
 
@@ -96,10 +108,24 @@ export class Updates {
     this.#check();
   }
 
-  /** The Study screen opened (true) or closed: while it is open nothing reloads. */
-  hold(studying: boolean): void {
-    this.#held = studying;
+  /**
+   * `reason` ("study": the Study screen is open; "import": an import runs) starts (true)
+   * or stops holding the app: while any reason holds it, the banner hides and nothing
+   * reloads.
+   */
+  hold(reason: string, on: boolean): void {
+    if (on) {
+      this.#holds.add(reason);
+    } else {
+      this.#holds.delete(reason);
+    }
+    this.held = this.#holds.size > 0;
     this.#reloadIfDue();
+  }
+
+  /** `close` runs before the update's reload (it closes the collection), for at most RELOAD_CLOSE_TIMEOUT_MS. */
+  beforeReload(close: () => Promise<unknown>): void {
+    this.#beforeReload = close;
   }
 
   /** The banner's tap: the waiting version takes over, then the page reloads. */
@@ -142,10 +168,29 @@ export class Updates {
   }
 
   #reloadIfDue(): void {
-    if (this.#reloadDue && !this.#held) {
-      this.#reloadDue = false;
-      this.#env.reload();
+    if (!this.#reloadDue || this.held || this.#reloading) {
+      return;
     }
+    this.#reloadDue = false;
+    const { reload } = this.#env;
+    const close = this.#beforeReload;
+    if (!close) {
+      reload();
+      return;
+    }
+    this.#reloading = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const closing = new Promise((resolve) => resolve(close())).catch((e: unknown) => console.warn("could not close the collection before the update:", e));
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        console.warn("closing the collection took too long; reloading for the update anyway");
+        resolve();
+      }, RELOAD_CLOSE_TIMEOUT_MS);
+    });
+    void Promise.race([closing, late]).then(() => {
+      clearTimeout(timer);
+      reload();
+    });
   }
 }
 

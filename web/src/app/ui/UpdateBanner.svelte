@@ -1,6 +1,7 @@
 <script lang="ts">
   // The update banner: a new version of the app is installed and waits (update.svelte.ts).
-  // A tap lets it take over and reloads. App.svelte shows it on every screen but Study.
+  // A tap lets it take over and reloads. App.svelte hides it while Study is open or an import
+  // runs.
   // License: GNU AGPL, version 3 or later.
   import { fly } from "svelte/transition";
 
