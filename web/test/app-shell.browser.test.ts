@@ -53,6 +53,8 @@ test("tabs switch screens", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await expect(page.getByText("Version")).toBeVisible();
   await expect(page.getByTestId("storage")).toHaveText(/\d.* of \d/); // "1.2 MB of 2.1 GB"
+  // The dev server has no service worker: not available offline.
+  await expect(page.getByTestId("offline")).toHaveText("No");
   const source = page.getByRole("link", { name: "Source code (AGPL-3.0)" });
   await expect(source).toBeVisible();
   await expect(source).toHaveAttribute("href", "https://github.com/Mmiy232/anki-pocket");

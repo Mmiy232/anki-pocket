@@ -2,10 +2,13 @@
   // Settings: the app's look (theme, card text size), study (tap zones, intervals on the
   // answer buttons), what this app is, the storage it uses, and its source code. The
   // look and study settings belong to this device (settings.svelte.ts, localStorage).
+  // "Available Offline" says whether the app opens without a network (offline.ts).
   // Backup settings come in Phase 2c.
   import { onMount } from "svelte";
   import { storageUsage } from "../../engine/storage";
   import { formatBytes } from "../format";
+  import { nav } from "../nav.svelte";
+  import { availableOffline } from "../offline";
   import { FONT_SCALES, settings, type Theme } from "../settings.svelte";
   import Icon from "../ui/Icon.svelte";
   import List from "../ui/List.svelte";
@@ -22,6 +25,19 @@
   ];
 
   let storage = $state("…");
+  /** "Yes" when the app opens without a network (sw.js and its full cache: offline.ts). */
+  let offline = $state("…");
+
+  // Checked again each time the Settings tab is selected (the cache may have been
+  // filled, or evicted, meanwhile).
+  $effect(() => {
+    if (nav.tab === "settings") {
+      availableOffline().then(
+        (yes) => (offline = yes ? "Yes" : "No"),
+        () => (offline = "No"),
+      );
+    }
+  });
 
   const scaleIndex = $derived((FONT_SCALES as readonly number[]).indexOf(settings.fontScale));
 
@@ -98,6 +114,9 @@
   <List header="Storage" footer="Your collection and its media stay on this iPhone.">
     <Row label="Used">
       {#snippet detail()}<span data-testid="storage">{storage}</span>{/snippet}
+    </Row>
+    <Row label="Available Offline">
+      {#snippet detail()}<span data-testid="offline">{offline}</span>{/snippet}
     </Row>
   </List>
   <List

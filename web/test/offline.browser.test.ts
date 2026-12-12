@@ -439,6 +439,28 @@ test("an evicted cache is filled again by itself", async ({ page, context, reque
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
 });
 
+test("Settings says whether the app is available offline", async ({ page }) => {
+  await openApp(page);
+  await controlledBySw(page);
+  const offline = page.getByTestId("offline");
+  const openSettings = async () => {
+    await page.getByRole("tab", { name: "Decks" }).click();
+    await page.getByRole("tab", { name: "Settings" }).click();
+  };
+  await openSettings();
+  await expect(offline).toHaveText("Yes");
+
+  // The browser dropped the cache: not available offline until it is filled again.
+  const [name] = await cacheNames(page);
+  await page.evaluate((cache) => caches.delete(cache), name);
+  await openSettings();
+  await expect(offline).toHaveText("No");
+  expect(await page.evaluate(async () => (await fetch(`${location.pathname}anki/reviewer.css`)).status)).toBe(200);
+  await expect.poll(() => cachedPaths(page), { timeout: 60_000 }).toEqual(buildFiles().map((file) => `/anki-pocket/${file}`).sort());
+  await openSettings();
+  await expect(offline).toHaveText("Yes");
+});
+
 /** The page the user's Home Screen icon opens: added from the live site, whose index only refreshes to it. */
 const ICON = "/anki-pocket/spike.html";
 

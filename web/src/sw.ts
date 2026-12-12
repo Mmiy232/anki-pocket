@@ -23,7 +23,9 @@
 // - a new version waits until the app asks it to take over (SKIP_WAITING, after the
 //   user taps the update banner: src/app/update.svelte.ts), except when it replaces the
 //   legacy coi-sw.js: then it takes over at once, without a reload (the page already
-//   runs this build).
+//   runs this build);
+// - OFFLINE_STATUS (from Settings: src/app/offline.ts): answers on the message's port
+//   whether its cache holds every file of its build ({ complete }).
 // The legacy coi-sw.js (public/coi-sw.js) is the worker before this one, live on phones
 // at the same scope. It only re-served same-origin responses from the network with the
 // isolation headers and cached nothing. It stays at its URL byte for byte as published,
@@ -116,10 +118,22 @@ sw.addEventListener("activate", (event) => {
 });
 
 sw.addEventListener("message", (event) => {
-  if ((event.data as { type?: unknown } | null)?.type === "SKIP_WAITING") {
+  const type = (event.data as { type?: unknown } | null)?.type;
+  if (type === "SKIP_WAITING") {
     void sw.skipWaiting();
+  } else if (type === "OFFLINE_STATUS") {
+    event.waitUntil(cacheComplete().then((complete) => event.ports[0]?.postMessage({ complete })));
   }
 });
+
+/** This build's cache holds every file of the build. */
+async function cacheComplete(): Promise<boolean> {
+  if (!(await caches.has(CACHE))) {
+    return false;
+  }
+  const cached = new Set((await (await caches.open(CACHE)).keys()).map((request) => request.url));
+  return [...BUILD_URLS].every((url) => cached.has(url));
+}
 
 sw.addEventListener("fetch", (event) => {
   const request = event.request;
