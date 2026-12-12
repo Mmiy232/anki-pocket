@@ -1,26 +1,3 @@
-<script lang="ts" module>
-  /** Persistent storage is asked for once, after the first import that worked. */
-  let persistAsked = false;
-
-  /**
-   * Asks the browser to keep the collection when space runs low (iOS may otherwise
-   * evict a site's storage). Failure changes nothing: the import already worked.
-   */
-  async function askPersistentStorage(): Promise<void> {
-    if (persistAsked) {
-      return;
-    }
-    persistAsked = true;
-    try {
-      if (navigator.storage?.persist && !(await navigator.storage.persisted?.())) {
-        await navigator.storage.persist();
-      }
-    } catch (e) {
-      console.warn("could not ask for persistent storage:", e);
-    }
-  }
-</script>
-
 <script lang="ts">
   // The import sheet: copies the picked file into the engine (progress in bytes), then
   // shows "Importing…" while the engine imports it, then the result or the error.
@@ -28,6 +5,7 @@
   // The parent starts it with `run(file)`.
   import { importPackage, type ImportProgress, type ImportResult } from "../../engine/importer";
   import { formatBytes, plural } from "../format";
+  import { askPersistentStorage } from "../persist";
   import Icon from "../ui/Icon.svelte";
   import Sheet from "../ui/Sheet.svelte";
   import Spinner from "../ui/Spinner.svelte";

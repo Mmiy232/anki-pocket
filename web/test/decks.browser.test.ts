@@ -196,7 +196,7 @@ test("import from the Decks screen shows the result", async ({ page }) => {
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
   await openApp(page);
-  // Opening the collection asks once by itself (storage.ts); the first import asks again.
+  // An empty collection asks nothing (src/app/persist.ts); the first import asks.
   const persistCalls = () => page.evaluate(() => (window as unknown as { persistCalls: number }).persistCalls);
   const persistAtStart = await persistCalls();
   const importButton = page.getByRole("button", { name: "Import", exact: true }).first();
@@ -262,4 +262,34 @@ test("the update banner is hidden while an import runs", async ({ page }) => {
   await expect(banner).toBeVisible();
   await sheet.getByRole("button", { name: "Done" }).click();
   await expect(banner).toBeVisible();
+});
+
+test("persistent storage is asked for once the collection has decks, also at a later launch", async ({ page }) => {
+  // Records navigator.storage.persist() calls (and says not persisted yet).
+  await page.addInitScript(() => {
+    const w = window as unknown as { persistCalls: number };
+    w.persistCalls = 0;
+    navigator.storage.persisted = async () => false;
+    navigator.storage.persist = async () => {
+      w.persistCalls++;
+      return false;
+    };
+  });
+  const calls = () => page.evaluate(() => (window as unknown as { persistCalls: number }).persistCalls);
+  await openApp(page);
+  // An empty collection: nothing worth keeping yet.
+  await page.waitForTimeout(500);
+  expect(await calls()).toBe(0);
+  await importDeck(page, SMALL, "20 notes added, 0 updated");
+  await expect.poll(calls).toBe(1);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Decks" }).click();
+  await page.waitForTimeout(500);
+  expect(await calls()).toBe(1); // once per launch
+
+  // The next launch: the collection has decks, so it asks again (iOS may not have granted it).
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 60_000 });
+  await expect(deckRow(page, "Pocket Small")).toBeVisible();
+  await expect.poll(calls).toBe(1);
 });

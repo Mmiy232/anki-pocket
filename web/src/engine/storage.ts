@@ -74,9 +74,6 @@ export function openCollection(options: OpenCollectionOptions = {}): Promise<voi
 }
 
 async function openOn(engine: Promise<void>, timeoutMs: number): Promise<void> {
-  // Ask the browser not to evict our data. A refusal is not an error: iOS decides
-  // by its own rules (home-screen apps keep their storage).
-  await navigator.storage?.persist?.().catch(() => false);
   await engine;
   await call(MOUNT_OPFS, undefined, { timeoutMs });
   await call(

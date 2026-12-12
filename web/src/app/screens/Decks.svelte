@@ -6,6 +6,7 @@
   import { onMount, untrack } from "svelte";
   import { deckTree, setCollapsed, studiedToday, type DeckNode } from "../../engine/decks";
   import { nav } from "../nav.svelte";
+  import { askPersistentStorage } from "../persist";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import List from "../ui/List.svelte";
@@ -51,6 +52,10 @@
         tree = nextTree;
         studied = nextStudied;
         loadError = undefined;
+      }
+      if (nextTree.length > 0) {
+        // The collection has decks to keep: ask once per launch (not only after an import).
+        void askPersistentStorage();
       }
     } catch (e) {
       if (load === loads) {
