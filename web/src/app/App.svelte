@@ -70,6 +70,18 @@
 
   let boot = $state<Boot>({ kind: "starting" });
 
+  /** After this long on "Opening your collection…" the screen says it is still opening. */
+  const SLOW_OPEN_MS = 10_000;
+  let slowOpen = $state(false);
+  $effect(() => {
+    if (boot.kind !== "starting") {
+      return;
+    }
+    slowOpen = false;
+    const timer = setTimeout(() => (slowOpen = true), SLOW_OPEN_MS);
+    return () => clearTimeout(timer);
+  });
+
   // The theme of Settings: <html data-theme> (theme.css; the card frame follows it too).
   $effect(() => applyTheme(settings.theme));
   let restarting = $state(false);
@@ -204,7 +216,7 @@
     <TabBar hidden={tabBarHidden} />
   </div>
 {:else if boot.kind === "starting"}
-  <Boot title="Anki Pocket" busy message="Opening your collection…" />
+  <Boot title="Anki Pocket" busy message={slowOpen ? "Still opening…" : "Opening your collection…"} />
 {:else if boot.kind === "other-tab"}
   <Boot
     icon="tabs"

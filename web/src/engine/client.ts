@@ -199,8 +199,21 @@ export function delayNextCall(method: string, ms: number): void {
   injectedDelays.set(method, ms);
 }
 
+/**
+ * Delays a test set before the app started (Playwright's addInitScript), for calls made
+ * at start-up: `window.__pocketDelays = { openCollection: 14000 }`, each used once.
+ */
+function startupDelay(method: string): number | undefined {
+  const delays = (globalThis as { __pocketDelays?: Record<string, number> }).__pocketDelays;
+  const ms = delays?.[method];
+  if (delays && ms !== undefined) {
+    delete delays[method];
+  }
+  return ms;
+}
+
 function injectedDelay(method: string): Promise<void> | undefined {
-  const ms = injectedDelays.get(method);
+  const ms = injectedDelays.get(method) ?? startupDelay(method);
   if (ms === undefined) {
     return undefined;
   }

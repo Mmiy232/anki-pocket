@@ -168,3 +168,16 @@ test("an engine restart shows a Restarting toast", async ({ page }) => {
   await expect(page.getByRole("status").filter({ hasText: "Restarting…" })).toBeHidden({ timeout: 60_000 });
   await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible();
 });
+
+test("a slow open says it is still opening", async ({ page }) => {
+  // The engine takes its time to open the collection (dev hook: client.ts injectedDelay).
+  await page.addInitScript(() => {
+    (window as unknown as { __pocketDelays: Record<string, number> }).__pocketDelays = { openCollection: 14_000 };
+  });
+  await page.goto("/");
+  await expect(page.getByText("Opening your collection…")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Still opening…")).toBeHidden();
+  // After about 10 s the screen says it is still working on it.
+  await expect(page.getByText("Still opening…")).toBeVisible({ timeout: 13_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 60_000 });
+});
