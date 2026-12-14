@@ -86,7 +86,7 @@ export function cardAssetsBase(): string {
 
 /** The CSP hash source (`sha256-<base64>`) of an inline script's text. */
 export async function scriptHash(text: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text.replace(/\r\n?/g, '\n'))));
   let binary = "";
   for (const byte of digest) {
     binary += String.fromCharCode(byte);
@@ -187,7 +187,7 @@ export function cardDocument({ html, css, ord, night, fontScale, assets, token =
     // Runs before the card is parsed: its link guard must be in place first. It loads
     // MathJax itself, from the app's Blobs.
     `<script>${assets.script}</script>` +
-    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutHeadTags(html)}</div></body></html>`
+    `</head><body class="${bodyClass}"><div id="qa" dir="auto">${withoutHeadTags(html.replace(/<script>\s*try\s*\{\s*anki\.imageOcclusion\.setup\(\);[\s\S]*?<\/script>/g, ''))}</div></body></html>`
   );
 }
 

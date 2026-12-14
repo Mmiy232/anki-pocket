@@ -43,7 +43,7 @@ test("tabs switch screens", async ({ page }) => {
   for (const name of ["Browse", "Add", "Stats"]) {
     await tabs.getByRole("tab", { name }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-    await expect(page.getByRole("tabpanel", { name }).getByText("Coming in the next update")).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name }).getByText(name === "Browse" ? "Search" : name === "Add" ? "Manage decks" : "Today", {exact:true})).toBeVisible();
     await expect(tabs.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
     // Only the selected tab's screen is shown.
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);

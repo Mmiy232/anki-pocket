@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
@@ -16,7 +16,21 @@ const base = process.env.BASE ?? "/";
 // BASE is the sub-path of a project Pages site (/anki-pocket/); every URL goes through import.meta.env.BASE_URL.
 export default defineConfig({
   base,
-  plugins: [svelte()],
+  plugins: [svelte(), {
+    name: "offline-pdf-resources",
+    apply: "build",
+    generateBundle() {
+      const root = new URL("./node_modules/pdfjs-dist/", import.meta.url);
+      for (const dir of ["standard_fonts", "iccs", "wasm"]) {
+        for (const name of readdirSync(new URL(dir + "/", root))) {
+          if (name.startsWith("quickjs")) continue;
+          const path = dir + "/" + name;
+          this.emitFile({type:"asset",fileName:"pdf-resources/"+path,source:readFileSync(new URL(path,root))});
+        }
+      }
+    },
+  }],
+  optimizeDeps: { include: ['pdfjs-dist/legacy/build/pdf.mjs'] },
   define: { __APP_VERSION__: JSON.stringify(version) },
   build: {
     rollupOptions: {

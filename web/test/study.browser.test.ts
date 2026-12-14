@@ -18,7 +18,7 @@ import { expect, test, type FrameLocator, type Locator, type Page } from "@playw
 const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
 const SMALL = `${TESTDATA}small.apkg`;
 const FEATURES = `${TESTDATA}features.apkg`;
-const NESTED = `${TESTDATA}nested.apkg`;
+const NESTED = existsSync(`${TESTDATA}current/nested.apkg`) ? `${TESTDATA}current/nested.apkg` : `${TESTDATA}nested.apkg`;
 const LINKS = `${TESTDATA}links.apkg`;
 const HINT = `${TESTDATA}hint.apkg`;
 

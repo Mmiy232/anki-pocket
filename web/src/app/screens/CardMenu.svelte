@@ -29,6 +29,7 @@
     onmark,
     onbury,
     onsuspend,
+    onsource,
     oninfo,
   }: {
     open: boolean;
@@ -41,6 +42,7 @@
     onmark: () => void;
     onbury: (scope: Scope) => void;
     onsuspend: (scope: Scope) => void;
+    onsource?: () => void;
     oninfo: () => void;
   } = $props();
 
@@ -92,6 +94,7 @@
     <li><button type="button" class="action chrome" onclick={choose(() => onsuspend("note"))}>Suspend Note</button></li>
   </ul>
   <ul class="actions">
+    {#if onsource}<li><button type="button" class="action chrome" onclick={choose(onsource)}>Go to source</button></li>{/if}
     <li><button type="button" class="action chrome" onclick={choose(oninfo)}>Card Info</button></li>
   </ul>
 </Sheet>

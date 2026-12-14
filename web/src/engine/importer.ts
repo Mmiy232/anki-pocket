@@ -154,7 +154,7 @@ async function importNow(
   }
 }
 
-async function copyIntoEngine(file: File, path: string, onProgress: (p: ImportProgress) => void): Promise<void> {
+export async function copyIntoEngine(file: File, path: string, onProgress: (p: ImportProgress) => void): Promise<void> {
   const total = file.size;
   onProgress({ phase: "copy", done: 0, total });
   await call(FILE_BEGIN, encodePath(path));

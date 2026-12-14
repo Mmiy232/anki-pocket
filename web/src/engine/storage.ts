@@ -96,6 +96,9 @@ async function openOn(engine: Promise<void>, timeoutMs: number): Promise<void> {
   }
 }
 
+/** Export closes the backend collection itself. */
+export function forgetClosedCollection() { open = undefined; }
+
 /** Closes the collection (checkpoints the WAL into collection.anki2). The engine keeps running. */
 export async function closeCollection(): Promise<void> {
   // An open still in progress would race this close to the engine: let it finish.

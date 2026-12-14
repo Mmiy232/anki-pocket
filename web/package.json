@@ -21,6 +21,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@bufbuild/protobuf": "^1.10.1"
+    "@bufbuild/protobuf": "^1.10.1",
+    "pdfjs-dist": "^6.5.438"
   }
 }

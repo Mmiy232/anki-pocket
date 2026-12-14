@@ -360,6 +360,31 @@
   document.addEventListener("DOMContentLoaded", () => {
     Promise.all([loadMedia(), startMathJax().then(typeset)]).finally(() => {
       scrollToAnswer();
+      const box = document.getElementById("image-occlusion-container");
+      const image = box?.querySelector("img");
+      if (image) {
+        const draw = () => {
+          const canvas = box.querySelector("canvas");
+          if (!canvas || !image.naturalWidth) return;
+          box.style.cssText = "display:inline-block;position:relative;max-width:100%";
+          image.style.cssText = "display:block;max-width:100%;height:auto";
+          canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const ctx = canvas.getContext("2d");
+          for (const item of document.querySelectorAll('[data-shape="rect"]')) {
+            const d = item.dataset;
+            const rect = [d.left*canvas.width,d.top*canvas.height,d.width*canvas.width,d.height*canvas.height];
+            if(item.classList.contains("cloze-highlight")){
+              ctx.strokeStyle="#1fb585";ctx.lineWidth=4;ctx.strokeRect(...rect);
+            }else{
+              ctx.fillStyle=item.classList.contains("cloze")?"#e25c54":"#ffe69c";
+              ctx.fillRect(...rect);
+            }
+          }
+        };
+        if(image.complete) draw(); else image.addEventListener("load",draw,{once:true});
+      }
       post("ready");
     });
   });

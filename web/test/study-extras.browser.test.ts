@@ -14,7 +14,7 @@ import { expect, test, type FrameLocator, type Locator, type Page } from "@playw
 
 const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
 const SMALL = `${TESTDATA}small.apkg`;
-const PROGRESS = `${TESTDATA}progress.apkg`;
+const PROGRESS = existsSync(`${TESTDATA}current/progress.apkg`) ? `${TESTDATA}current/progress.apkg` : `${TESTDATA}progress.apkg`;
 const SOUND = `${TESTDATA}sound.apkg`;
 
 const HEART = "ما هو القلب؟";

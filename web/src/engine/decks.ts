@@ -3,8 +3,21 @@
 // License: GNU AGPL, version 3 or later.
 
 import { call } from "./client";
-import { DeckTreeNode, DeckTreeRequest, SetDeckCollapsedRequest, SetDeckCollapsedRequest_Scope } from "./proto/anki/decks_pb";
-import { String as StringMessage } from "./proto/anki/generic_pb";
+import { OpChangesWithCount, OpChangesWithId } from "./proto/anki/collection_pb";
+import {
+  Deck,
+  DeckId,
+  DeckIds,
+  DeckNames,
+  DeckTreeNode,
+  DeckTreeRequest,
+  GetDeckNamesRequest,
+  RenameDeckRequest,
+  SetDeckCollapsedRequest,
+  SetDeckCollapsedRequest_Scope,
+} from "./proto/anki/decks_pb";
+import { Empty, String as StringMessage } from "./proto/anki/generic_pb";
+import { SearchRequest, SearchResponse } from "./proto/anki/search_pb";
 
 /** A deck in the tree, with the cards left to study today (subdecks included). */
 export interface DeckNode {
@@ -81,4 +94,60 @@ export async function studiedToday(): Promise<string> {
     .replace(/[⁦-⁩‎‏]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Every normal deck by its full name ("Parent::Child"), for pickers. Filtered decks are
+ * left out (a note cannot be added to one), and so is an empty Default deck.
+ */
+export async function listDeckNames(): Promise<{ id: bigint; name: string }[]> {
+  const request = new GetDeckNamesRequest({ skipEmptyDefault: true, includeFiltered: false });
+  const names = DeckNames.fromBinary(await call("getDeckNames", request.toBinary()));
+  return names.entries.map((entry) => ({ id: entry.id, name: entry.name }));
+}
+
+/** Creates a deck with that full name (missing parents are made too); returns its id. */
+export async function createDeck(name: string): Promise<bigint> {
+  const deck = Deck.fromBinary(await call("newDeck", new Empty().toBinary()));
+  deck.name = name;
+  return OpChangesWithId.fromBinary(await call("addDeck", deck.toBinary())).id;
+}
+
+/** Renames a deck to a new full `::` path; moving a deck under a parent is renaming its path. Its subdecks follow. */
+export async function renameDeck(id: bigint, newName: string): Promise<void> {
+  await call("renameDeck", new RenameDeckRequest({ deckId: id, newName }).toBinary());
+}
+
+/** Deletes the decks (and their subdecks) with all their cards; returns how many cards were removed. */
+export async function deleteDecks(ids: bigint[]): Promise<number> {
+  return OpChangesWithCount.fromBinary(await call("removeDecks", new DeckIds({ dids: ids }).toBinary())).count;
+}
+
+/** How many cards a deck has, its subdecks included unless `includeChildren` is false. */
+export async function deckCardCount(id: bigint, includeChildren = true): Promise<number> {
+  const deck = (await listDeckNames()).find((d) => d.id === id);
+  if (!deck) {
+    return 0;
+  }
+  // In a search `\`, `"`, `*` and `_` need a backslash; `deck:name` takes the subdecks along.
+  const quoted = deck.name.replace(/([\\"*_])/g, "\\$1");
+  const search = includeChildren ? `deck:"${quoted}"` : `deck:"${quoted}" -deck:"${quoted}::*"`;
+  const found = SearchResponse.fromBinary(await call("searchCards", new SearchRequest({ search }).toBinary()));
+  return found.ids.length;
+}
+
+export async function getNormalDeck(did:bigint){
+ const deck=Deck.fromBinary(await call('getDeck',new DeckId({did}).toBinary()))
+ if(deck.kind.case!=='normal')throw Error('Choose a regular deck.')
+ return {deck,options:deck.kind.value}
+}
+export async function saveLimits(did:bigint,newLimit?:number,reviewLimit?:number){
+ for(const n of [newLimit,reviewLimit])if(n!==undefined&&(!Number.isInteger(n)||n<0||n>9999))throw Error('Enter a whole number from 0 to 9999.')
+ const {deck,options}=await getNormalDeck(did)
+ options.newLimit=newLimit
+ options.reviewLimit=reviewLimit
+ await call('updateDeck',deck.toBinary())
+}
+export async function countCards(search:string){
+ return SearchResponse.fromBinary(await call('searchCards',new SearchRequest({search}).toBinary())).ids.length
 }

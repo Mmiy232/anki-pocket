@@ -42,6 +42,9 @@
   import Icon from "../ui/Icon.svelte";
   import NavBar from "../ui/NavBar.svelte";
   import Spinner from "../ui/Spinner.svelte";
+  import {loadNote} from "../../engine/notes";
+  import {sourceOf,openSource} from "../../library/source";
+  let pdfSource=$state<string>();
   import CardMenu, { FLAGS } from "./CardMenu.svelte";
 
   let { deckId, title }: { deckId: bigint; title: string } = $props();
@@ -158,6 +161,8 @@
     flag = ((next.card.card?.flags ?? 0) & 7) as Flag;
     marked = false;
     const noteId = next.card.card?.noteId;
+    pdfSource=undefined;
+    if(noteId)void loadNote(noteId).then(note=>{if(current===next)pdfSource=sourceOf(note.tags)}).catch(()=>{});
     if (noteId !== undefined) {
       isMarked(noteId).then(
         (on) => {
@@ -618,6 +623,7 @@
   onbury={(scope) => hide("bury", scope)}
   onsuspend={(scope) => hide("suspend", scope)}
   oninfo={showInfo}
+  onsource={pdfSource?()=>openSource(pdfSource!):undefined}
 />
 
 <style>

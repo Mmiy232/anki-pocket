@@ -511,3 +511,26 @@ test("spike.html?debug still opens the engine spike", async ({ page }) => {
   await expect(page.locator("#status")).toContainText("crossOriginIsolated: true");
   expect(new URL(page.url()).pathname).toBe(ICON);
 });
+
+import {lecture} from './lecture'
+test('offline PDF import, local selection and reopen',async({page,context,request})=>{
+ await serve(request,'a')
+ await openApp(page)
+ await controlledBySw(page)
+ await network(context,request,false)
+ try{
+  await page.reload()
+  await decksShown(page)
+  await page.getByRole('button',{name:'Library'}).click()
+  await page.locator('[multiple][type=file]').setInputFiles(lecture())
+  await page.getByText('Sample.pdf · 2/2').click({timeout:20000})
+  await page.locator('.overlay span').first().dblclick({position:{x:10,y:10}})
+  await page.getByText('Basic · Back').click()
+  await page.getByLabel('Front',{exact:true}).fill('Offline card')
+  await page.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Reader'})).toBeVisible()
+  await page.reload()
+  await page.locator('.deck-button').first().click()
+  await expectCard(page,'Offline card')
+ }finally{await network(context,request,true)}
+})

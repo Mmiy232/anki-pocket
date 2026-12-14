@@ -12,6 +12,8 @@
   import { FONT_SCALES, settings, type Theme } from "../settings.svelte";
   import Icon from "../ui/Icon.svelte";
   import List from "../ui/List.svelte";
+  import Limits from "./Limits.svelte";
+  import Backups from "./Backups.svelte";
   import Page from "../ui/Page.svelte";
   import Row from "../ui/Row.svelte";
   import SwitchRow from "../ui/SwitchRow.svelte";
@@ -124,6 +126,8 @@
   >
     <Row label="Source code (AGPL-3.0)" href={SOURCE_URL} />
   </List>
+<Limits/>
+  <Backups/>
 </Page>
 
 <style>

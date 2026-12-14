@@ -14,7 +14,7 @@ import type { PackageOptions } from "../src/engine/importer";
 const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
 const SMALL = `${TESTDATA}small.apkg`;
 const BIG = `${TESTDATA}big.apkg`;
-const PROGRESS = `${TESTDATA}progress.apkg`;
+const PROGRESS = existsSync(`${TESTDATA}current/progress.apkg`) ? `${TESTDATA}current/progress.apkg` : `${TESTDATA}progress.apkg`;
 const MiB = 1024 * 1024;
 
 // Same reason as storage.browser.test.ts: Playwright's Windows WebKit has no usable

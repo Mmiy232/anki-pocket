@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const TESTDATA = fileURLToPath(new URL("../../testdata/", import.meta.url));
 const SMALL = `${TESTDATA}small.apkg`;
-const NESTED = `${TESTDATA}nested.apkg`;
+const NESTED = existsSync(`${TESTDATA}current/nested.apkg`) ? `${TESTDATA}current/nested.apkg` : `${TESTDATA}nested.apkg`;
 
 test.fixme(
   ({ browserName }) => browserName === "webkit" && process.platform === "win32",

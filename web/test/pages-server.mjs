@@ -121,6 +121,7 @@ let stale = "off";
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
   ".wasm": "application/wasm",
   ".css": "text/css",
   ".json": "application/json",
@@ -198,4 +199,4 @@ createServer((req, res) => {
   }
   res.writeHead(200, headers);
   createReadStream(file).pipe(res);
-}).listen(port, () => console.log(`pages server on http://localhost:${port}${base}`));
+}).listen(port, 'localhost', () => console.log(`pages server on http://localhost:${port}${base}`));

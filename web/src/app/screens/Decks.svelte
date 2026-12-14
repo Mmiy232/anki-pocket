@@ -15,7 +15,7 @@
   import ImportSheet from "./ImportSheet.svelte";
 
   /** What the file picker offers: Anki packages; iOS Files may label them as zip or plain data. */
-  const ACCEPT = ".apkg,.colpkg,application/zip,application/octet-stream";
+  const ACCEPT = ".apkg,.colpkg,.pdf,application/pdf,application/zip,application/octet-stream";
 
   /** A shown row: a deck whose parents are all expanded. */
   type DeckRow = { node: DeckNode; fullName: string; parent: boolean };
@@ -108,6 +108,10 @@
       input.value = "";
     }
     if (file) {
+      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+        nav.push({name:"library",props:{title:"Library",incoming:file}});
+        return;
+      }
       void importer?.run(file);
     }
   }
@@ -115,6 +119,7 @@
 
 <Page title="Decks" large>
   {#snippet trailing()}
+    <Button variant="plain" onclick={()=>nav.push({name:'library',props:{title:'Library'}})}>Library</Button>
     <Button variant="plain" onclick={pick}>Import</Button>
   {/snippet}
 
@@ -131,8 +136,9 @@
       <div class="empty">
         <div class="glyph"><Icon name="decks" size={44} weight={1.4} /></div>
         <p class="message">No decks yet</p>
-        <p class="detail">Import an Anki deck (.apkg) from the Files app to start studying.</p>
-        <div class="action"><Button onclick={pick}>Import</Button></div>
+        <p class="detail">Create cards from a PDF lecture, add your own notes or import an Anki deck (.apkg).</p>
+        <div class="action"><Button onclick={()=>nav.push({name:'library',props:{title:'Library'}})}>Open lectures</Button></div>
+        <Button variant="plain" onclick={pick}>Import</Button>
       </div>
     {:else}
       <List>

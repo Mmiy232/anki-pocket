@@ -14,6 +14,12 @@
   import Boot from "./screens/Boot.svelte";
   import CardInfo from "./screens/CardInfo.svelte";
   import Congrats from "./screens/Congrats.svelte";
+  import "./work.css";
+  import Stats from "./screens/Stats.svelte";
+  import Browse from "./screens/Browse.svelte";
+  import Reader from "./screens/Reader.svelte";
+  import Library from "./screens/Library.svelte";
+  import Editor from "./screens/Editor.svelte";
   import Decks from "./screens/Decks.svelte";
   import Placeholder from "./screens/Placeholder.svelte";
   import Settings from "./screens/Settings.svelte";
@@ -39,9 +45,13 @@
     congrats: { component: Congrats, hidesTabBar: true },
     /** A card's info, from the Study screen's menu: `{ cardId: bigint, title: "Card Info" }`. */
     "card-info": { component: CardInfo, hidesTabBar: true },
-    browse: { component: Placeholder, props: { title: "Browse", large: true, icon: "browse" } },
-    add: { component: Placeholder, props: { title: "Add", large: true, icon: "add" } },
-    stats: { component: Placeholder, props: { title: "Stats", large: true, icon: "stats" } },
+    browse: {component:Browse},
+    choose:{component:Browse},
+    add: {component:Editor},
+    editor: {component:Editor},
+    library: {component:Library},
+    reader:{component:Reader},
+    stats:{component:Stats},
     settings: { component: Settings },
     /** Any screen to come: `nav.push({ name: "placeholder", props: { title } })`. */
     placeholder: { component: Placeholder },
